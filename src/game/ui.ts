@@ -37,6 +37,7 @@ import { FurtifiedEngine, HudSnapshot } from './engine';
 import {
   LANG_LABELS,
   LANG_ORDER,
+  UiStringKey,
   getLang,
   locCatTrait,
   locCommander,
@@ -102,6 +103,23 @@ const SKILL_ICONS: Record<SkillId, IconName> = {
   roar: 'roar',
 };
 
+const SKILL_SHORT_KEYS: Record<SkillId, UiStringKey> = {
+  catnip: 'lblSkillCatnip',
+  barrage: 'lblSkillBarrage',
+  roar: 'lblSkillRoar',
+};
+
+const UPGRADE_SHORT_KEYS: Partial<Record<UpgradeKey, UiStringKey>> = {
+  damage: 'lblUpgDmg',
+  health: 'lblUpgHp',
+  attackSpeed: 'lblUpgSpd',
+  attackRange: 'lblUpgRng',
+  squadSpeed: 'lblUpgPaw',
+  squadRespawn: 'lblUpgNap',
+};
+
+const FREE_TUNA_DAILY_CAP = 3;
+
 const RELIC_VISUALS: Record<RelicId, { icon: IconName; stat: string; short: string }> = {
   twin_quiver: { icon: 'target', stat: '+1 SHOT', short: 'Extra shot per volley' },
   ricochet_yarn: { icon: 'barrage', stat: 'BOUNCE +1', short: 'Shots ricochet to dogs' },
@@ -165,6 +183,8 @@ export class FurtifiedUI {
   private save: SaveData;
   private hud: HudSnapshot | null = null;
   private activeHubTab: HubTab = null;
+  private settingsOpen = false;
+  private processedTxIds = new Set<string>();
   private bountySubTab: 'bounties' | 'milestones' | 'bestiary' = 'bounties';
   private squadSubTab: 'team' | 'leaders' | 'adopt' = 'team';
   private inspectedCatId: string | null = null;
@@ -187,6 +207,70 @@ export class FurtifiedUI {
     this.engine = engine;
     this.save = save;
     this.previewTier = save.selectedTier;
+  }
+
+  public handleBackButton(): boolean {
+    if (this.revealCat) {
+      this.revealCat = null;
+      this.forceRender();
+      return true;
+    }
+    if (this.inspectedCatId) {
+      this.inspectedCatId = null;
+      this.forceRender();
+      return true;
+    }
+    if (this.settingsOpen) {
+      this.settingsOpen = false;
+      this.forceRender();
+      return true;
+    }
+    if (this.activeHubTab) {
+      this.activeHubTab = null;
+      this.forceRender();
+      return true;
+    }
+    const screen = this.engine.getScreen();
+    if (screen === 'playing') {
+      this.engine.setManualPaused(true);
+      return true;
+    }
+    if (screen === 'paused') {
+      this.engine.setManualPaused(false);
+      return true;
+    }
+    if (screen === 'defeat') {
+      void this.engine.finalizeDefeatAndExit('camp');
+      return true;
+    }
+    if (screen === 'relic_draft') {
+      return true;
+    }
+    return false;
+  }
+
+  public handleTransactionUpdated(productId: string, transactionId?: string): void {
+    if (transactionId && this.processedTxIds.has(transactionId)) return;
+    const prod = FURTIFIED_STORE_PRODUCTS.find((p) => p.id === productId);
+    if (!prod) return;
+
+    if (prod.removesAds && this.save.adsRemoved) return;
+    if (prod.isStarterBundle && (this.save.starterPackBought || this.save.starterCrownOwned)) return;
+    if (prod.isConsumable && !transactionId) return;
+
+    if (transactionId) this.processedTxIds.add(transactionId);
+    if (prod.removesAds) this.save.adsRemoved = true;
+    if (prod.isStarterBundle) {
+      this.save.starterPackBought = true;
+      this.save.starterCrownOwned = true;
+    }
+    if (prod.tunaGrant) this.save.tunaCans += prod.tunaGrant;
+    if (prod.dogTagGrant) this.save.dogTags += prod.dogTagGrant;
+    scheduleSave(this.save, true);
+    soundEngine.play('adopt');
+    platformBridge.haptic('success', this.save.hapticsEnabled);
+    this.showToast(t('unlockedBang', { name: locStoreProduct(prod.icon).title }));
+    this.forceRender();
   }
 
   private bindInstantTap(btn: HTMLButtonElement, fn: () => void): void {
@@ -275,6 +359,7 @@ export class FurtifiedUI {
       h.isDailySiege ? 1 : 0,
       this.previewTier,
       this.activeHubTab,
+      this.settingsOpen ? 1 : 0,
       this.bountySubTab,
       this.squadSubTab,
       this.inspectedCatId || '',
@@ -319,6 +404,9 @@ export class FurtifiedUI {
       this.save.hapticsEnabled ? 1 : 0,
       this.save.adsRemoved ? 1 : 0,
       this.save.starterPackBought ? 1 : 0,
+      this.save.starterCrownOwned ? 1 : 0,
+      this.save.freeTunaAdDate,
+      this.save.freeTunaAdCount,
       h.speedMult,
       h.rallyActive ? 1 : 0,
       h.catnipRemaining > 0 ? 1 : 0,
@@ -482,6 +570,20 @@ export class FurtifiedUI {
         this.forceRender();
       };
       controls.appendChild(muteBtn);
+
+      const settingsBtn = document.createElement('button');
+      settingsBtn.className = 'banner-ctrl-btn';
+      settingsBtn.innerHTML = ico('gear', 18);
+      settingsBtn.title = t('settingsTitle');
+      settingsBtn.setAttribute('aria-label', t('settingsTitle'));
+      settingsBtn.onclick = () => {
+        soundEngine.unlock();
+        soundEngine.play('click');
+        this.activeHubTab = null;
+        this.settingsOpen = true;
+        this.forceRender();
+      };
+      controls.appendChild(settingsBtn);
     }
 
     topRow.appendChild(currencies);
@@ -524,7 +626,7 @@ export class FurtifiedUI {
         })
         .join('');
       const dailyChip = hud.isDailySiege
-        ? `<span class="synergy-chip" style="background:#8e44ad;">${t('dailyChip', { name: hud.dailyMutatorName })}</span>`
+        ? `<span class="synergy-chip" style="background:#8e44ad;">${t('dailyChip', { name: locMutator(hud.dailyMutatorId, hud.dailyMutatorName, '').name })}</span>`
         : '';
       const relicHtml =
         dailyChip || synChips || relicChips
@@ -553,6 +655,8 @@ export class FurtifiedUI {
       this.renderRevealModal();
     } else if (hud.screen === 'relic_draft') {
       this.renderRelicDraftModal(hud);
+    } else if (hud.screen === 'title' && this.settingsOpen) {
+      this.renderSettingsModal();
     } else if (hud.screen === 'title' && this.activeHubTab) {
       this.renderHubModal();
     } else if (hud.screen === 'paused') {
@@ -690,30 +794,48 @@ export class FurtifiedUI {
       claimableBestiary +
       (this.isDailyClaimable() ? 1 : 0);
 
-    const makeHubBtn = (id: HubTab, icon: IconName, label: string, badge: string | null) => {
+    const makeHubBtn = (
+      id: HubTab,
+      icon: IconName,
+      ariaLabel: string,
+      microLabel: string,
+      badge: string | null
+    ) => {
       const b = document.createElement('button');
       b.className = 'sticker-btn sticker-btn--hub';
-      b.title = label;
-      b.setAttribute('aria-label', label);
+      b.title = microLabel;
+      b.setAttribute('aria-label', ariaLabel);
       b.innerHTML = `
-        ${ico(icon, 56, 'sticker-ico')}
+        ${ico(icon, 52, 'sticker-ico')}
+        <span class="sticker-lbl">${microLabel}</span>
         ${badge ? `<span class="badge-dot">${badge}</span>` : ''}
       `;
       b.onclick = () => {
         soundEngine.unlock();
         soundEngine.play('click');
+        this.settingsOpen = false;
         this.activeHubTab = id;
         this.forceRender();
       };
       return b;
     };
 
-    nav.appendChild(makeHubBtn('upgrades', 'upgrades', 'Upgrades', permCount > 0 ? String(permCount) : null));
     nav.appendChild(
-      makeHubBtn('squad', 'squad', 'Squad', ascCount > 0 ? `★${ascCount}` : squadReady ? '!' : null)
+      makeHubBtn('upgrades', 'upgrades', 'Upgrades', t('lblUpgrades'), permCount > 0 ? String(permCount) : null)
     );
-    nav.appendChild(makeHubBtn('missions', 'quests', 'Quests', missionBadge > 0 ? String(missionBadge) : null));
-    nav.appendChild(makeHubBtn('shop', 'shop', 'Shop', null));
+    nav.appendChild(
+      makeHubBtn(
+        'squad',
+        'squad',
+        'Squad',
+        t('lblSquad'),
+        ascCount > 0 ? `★${ascCount}` : squadReady ? '!' : null
+      )
+    );
+    nav.appendChild(
+      makeHubBtn('missions', 'quests', 'Quests', t('lblQuests'), missionBadge > 0 ? String(missionBadge) : null)
+    );
+    nav.appendChild(makeHubBtn('shop', 'shop', 'Shop', t('lblShop'), null));
     actions.appendChild(nav);
 
     center.appendChild(actions);
@@ -801,14 +923,17 @@ export class FurtifiedUI {
     for (const m of UPGRADE_META) {
       if (!m.inRun) continue;
       const lu = locUpgrade(m.key);
+      const shortKey = UPGRADE_SHORT_KEYS[m.key];
+      const shortLbl = shortKey ? t(shortKey) : m.shortLabel;
       const btn = document.createElement('button');
       btn.className = 'rail-upg-btn';
       btn.title = `${lu.label}: ${lu.desc}`;
       btn.setAttribute('aria-label', lu.label);
       btn.innerHTML = `
         <span class="rail-lvl" data-ref="lvl">1</span>
-        ${ico(UPGRADE_ICONS[m.key], 42, 'rail-ico')}
-        <span class="rail-cost">${ico('fish', 13)}<span data-ref="cost">8</span></span>
+        ${ico(UPGRADE_ICONS[m.key], 38, 'rail-ico')}
+        <span class="rail-lbl">${shortLbl}</span>
+        <span class="rail-cost">${ico('fish', 12)}<span data-ref="cost">8</span></span>
       `;
       this.bindInstantTap(btn, () => {
         if (!this.hud) return;
@@ -874,7 +999,8 @@ export class FurtifiedUI {
       btn.title = `${lsk.name}: ${lsk.desc}`;
       btn.setAttribute('aria-label', lsk.name);
       btn.innerHTML = `
-        ${ico(SKILL_ICONS[sk.id], 56, 'skill-ico-img')}
+        ${ico(SKILL_ICONS[sk.id], 52, 'skill-ico-img')}
+        <span class="sticker-lbl">${t(SKILL_SHORT_KEYS[sk.id])}</span>
         <span class="skill-cd-num" data-ref="cd"></span>
       `;
       this.bindInstantTap(btn, () => {
@@ -990,7 +1116,7 @@ export class FurtifiedUI {
         })
         .join('');
       const dailyChip = hud.isDailySiege
-        ? `<span class="synergy-chip" style="background:#8e44ad;">${hud.dailyMutatorName}</span>`
+        ? `<span class="synergy-chip" style="background:#8e44ad;">${locMutator(hud.dailyMutatorId, hud.dailyMutatorName, '').name}</span>`
         : '';
       const html = `${dailyChip}${synChips}${relicChips}`;
       r.relicStrip.innerHTML = html;
@@ -1091,7 +1217,10 @@ export class FurtifiedUI {
       const rerollBtn = document.createElement('button');
       rerollBtn.className = 'btn-blue relic-reroll-btn';
       rerollBtn.innerHTML = `${ico('ad', 17)} ${t('reroll')}`;
-      rerollBtn.onclick = () => void this.engine.tryRerollRelics();
+      rerollBtn.onclick = async () => {
+        const ok = await this.engine.tryRerollRelics();
+        if (!ok) this.showToast(t('adNotReady'));
+      };
       stage.appendChild(rerollBtn);
     }
 
@@ -2152,58 +2281,76 @@ export class FurtifiedUI {
   }
 
   private fillShopBody(body: HTMLElement): void {
-    const freeRow = document.createElement('div');
-    freeRow.className = 'perm-row';
-    freeRow.innerHTML = `
-      <div class="perm-info">
-        <div class="perm-ico">${ico('tuna', 21)}</div>
-        <div>
-          <div style="font-weight:700;font-size:14px;">${t('freeTunaTitle')}</div>
-          <div style="font-size:11px;color:#6e5644;">${t('freeTunaDesc')}</div>
-        </div>
-      </div>
-    `;
-    const adBtn = document.createElement('button');
-    adBtn.className = 'btn-gold';
-    adBtn.innerHTML = `${ico('ad', 15)} +15`;
-    adBtn.onclick = async () => {
-      const ok = await platformBridge.showRewarded('free_tuna');
-      if (ok) {
-        this.save.tunaCans += 15;
-        scheduleSave(this.save, true);
-        soundEngine.play('adopt');
-        platformBridge.haptic('success', this.save.hapticsEnabled);
-        this.showToast(t('toastFreeTuna'));
-      } else {
-        this.showToast(t('adNotReady'));
-      }
-    };
-    freeRow.appendChild(adBtn);
-    body.appendChild(freeRow);
+    const rewardedSupported = platformBridge.isRewardedSupported();
+    if (rewardedSupported) {
+      const todayKey = getTodayKey();
+      const usedToday = this.save.freeTunaAdDate === todayKey ? this.save.freeTunaAdCount : 0;
+      const remaining = Math.max(0, FREE_TUNA_DAILY_CAP - usedToday);
 
-    const frenzyRow = document.createElement('div');
-    frenzyRow.className = 'perm-row';
-    frenzyRow.innerHTML = `
-      <div class="perm-info">
-        <div class="perm-ico">${ico('bolt', 21)}</div>
-        <div>
-          <div style="font-weight:700;font-size:14px;">${t('frenzyShopTitle')}</div>
-          <div style="font-size:11px;color:#6e5644;">${t('frenzyShopDesc')}</div>
+      const freeRow = document.createElement('div');
+      freeRow.className = 'perm-row';
+      freeRow.innerHTML = `
+        <div class="perm-info">
+          <div class="perm-ico">${ico('tuna', 21)}</div>
+          <div>
+            <div style="font-weight:700;font-size:14px;">${t('freeTunaTitle')}</div>
+            <div style="font-size:11px;color:#6e5644;">${remaining > 0 ? t('freeTunaLeft', { n: remaining }) : t('dailyAdCapReached')}</div>
+          </div>
         </div>
-      </div>
-    `;
-    const frenzyBtn = document.createElement('button');
-    const activeFrenzy = (this.hud?.frenzyBoostRemaining || 0) > 0;
-    frenzyBtn.className = activeFrenzy ? 'btn-muted' : 'btn-blue';
-    frenzyBtn.innerHTML = activeFrenzy ? t('active') : `${ico('ad', 15)} ${t('boost')}`;
-    frenzyBtn.disabled = activeFrenzy;
-    frenzyBtn.onclick = async () => {
-      const ok = await this.engine.activateFrenzyBoost();
-      if (ok) this.showToast(t('toastFrenzyActive'));
-      else this.showToast(t('adNotReady'));
-    };
-    frenzyRow.appendChild(frenzyBtn);
-    body.appendChild(frenzyRow);
+      `;
+      const adBtn = document.createElement('button');
+      adBtn.className = remaining > 0 ? 'btn-gold' : 'btn-muted';
+      adBtn.disabled = remaining <= 0;
+      adBtn.innerHTML =
+        remaining > 0 ? `${ico('ad', 15)} +15 (${remaining}/${FREE_TUNA_DAILY_CAP})` : `0/${FREE_TUNA_DAILY_CAP}`;
+      adBtn.onclick = async () => {
+        const today = getTodayKey();
+        const used = this.save.freeTunaAdDate === today ? this.save.freeTunaAdCount : 0;
+        if (used >= FREE_TUNA_DAILY_CAP) {
+          this.showToast(t('dailyAdCapReached'));
+          this.forceRender();
+          return;
+        }
+        const ok = await platformBridge.showRewarded('free_tuna');
+        if (ok) {
+          this.save.freeTunaAdDate = today;
+          this.save.freeTunaAdCount = used + 1;
+          this.save.tunaCans += 15;
+          scheduleSave(this.save, true);
+          soundEngine.play('adopt');
+          platformBridge.haptic('success', this.save.hapticsEnabled);
+          this.showToast(t('toastFreeTuna'));
+        } else {
+          this.showToast(t('adNotReady'));
+        }
+      };
+      freeRow.appendChild(adBtn);
+      body.appendChild(freeRow);
+
+      const frenzyRow = document.createElement('div');
+      frenzyRow.className = 'perm-row';
+      frenzyRow.innerHTML = `
+        <div class="perm-info">
+          <div class="perm-ico">${ico('bolt', 21)}</div>
+          <div>
+            <div style="font-weight:700;font-size:14px;">${t('frenzyShopTitle')}</div>
+            <div style="font-size:11px;color:#6e5644;">${t('frenzyShopDesc')}</div>
+          </div>
+        </div>
+      `;
+      const frenzyBtn = document.createElement('button');
+      const activeFrenzy = (this.hud?.frenzyBoostRemaining || 0) > 0;
+      frenzyBtn.className = activeFrenzy ? 'btn-muted' : 'btn-blue';
+      frenzyBtn.innerHTML = activeFrenzy ? t('active') : `${ico('ad', 15)} ${t('boost')}`;
+      frenzyBtn.disabled = activeFrenzy;
+      frenzyBtn.onclick = async () => {
+        const ok = await this.engine.activateFrenzyBoost();
+        if (ok) this.showToast(t('toastFrenzyActive'));
+        else this.showToast(t('adNotReady'));
+      };
+      frenzyRow.appendChild(frenzyBtn);
+      body.appendChild(frenzyRow);
+    }
 
     const billingSupported = platformBridge.isBillingSupported();
     const secLbl = document.createElement('div');
@@ -2213,9 +2360,10 @@ export class FurtifiedUI {
 
     for (const prod of FURTIFIED_STORE_PRODUCTS) {
       const lp = locStoreProduct(prod.icon);
+      const starterOwned = Boolean(this.save.starterCrownOwned || this.save.starterPackBought);
       const alreadyOwned = Boolean(
         (prod.removesAds && this.save.adsRemoved) ||
-          (prod.isStarterBundle && this.save.starterPackBought)
+          (prod.isStarterBundle && starterOwned)
       );
       const row = document.createElement('div');
       row.className = 'perm-row';
@@ -2225,7 +2373,13 @@ export class FurtifiedUI {
           <div>
             <div style="font-weight:700;font-size:13px;">
               ${lp.title}
-              ${lp.badge ? `<span class="rarity-tag" style="background:#e04f26;margin-left:4px;">${lp.badge}</span>` : ''}
+              ${
+                prod.isStarterBundle && starterOwned
+                  ? `<span class="rarity-tag starter-crown-chip" style="margin-left:4px;">${t('starterCrownBadge')}</span>`
+                  : lp.badge
+                    ? `<span class="rarity-tag" style="background:#e04f26;margin-left:4px;">${lp.badge}</span>`
+                    : ''
+              }
             </div>
             <div style="font-size:11px;color:#6e5644;">${lp.subtitle}</div>
           </div>
@@ -2250,16 +2404,13 @@ export class FurtifiedUI {
         if (ids.includes(IAP_ID_REMOVE_ADS)) {
           if (!this.save.adsRemoved) {
             this.save.adsRemoved = true;
-            this.save.tunaCans += 35;
           }
           restored = true;
         }
         if (ids.includes(IAP_ID_STARTER)) {
-          if (!this.save.starterPackBought) {
-            this.save.starterPackBought = true;
-            this.save.tunaCans += 55;
-            this.save.dogTags += 150;
-          }
+          // Restore permanent +10% Starter Crown passive cleanly without double-granting one-time currency!
+          this.save.starterPackBought = true;
+          this.save.starterCrownOwned = true;
           restored = true;
         }
         if (restored) {
@@ -2273,28 +2424,66 @@ export class FurtifiedUI {
       body.appendChild(restoreBtn);
 
       const privacyUrl = platformBridge.getPrivacyPolicyUrl();
-      if (privacyUrl) {
+      const showPrivacyOpts = platformBridge.isPrivacyOptionsRequired();
+      if (privacyUrl || showPrivacyOpts) {
         const legalRow = document.createElement('div');
         legalRow.style.cssText =
-          'text-align:center;font-size:11px;font-weight:700;color:#6e4a2e;margin-top:2px;';
-        legalRow.innerHTML = `<a href="${privacyUrl}" target="_blank" rel="noopener" style="color:#6e4a2e;text-decoration:underline;">${t('privacyPolicy')}</a>`;
+          'display:flex;justify-content:center;align-items:center;gap:12px;flex-wrap:wrap;text-align:center;font-size:11px;font-weight:700;color:#6e4a2e;margin-top:2px;';
+        if (privacyUrl) {
+          const link = document.createElement('a');
+          link.href = privacyUrl;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.style.cssText = 'color:#6e4a2e;text-decoration:underline;';
+          link.textContent = t('privacyPolicy');
+          legalRow.appendChild(link);
+        }
+        if (showPrivacyOpts) {
+          const optsBtn = document.createElement('button');
+          optsBtn.type = 'button';
+          optsBtn.style.cssText =
+            'background:none;border:none;padding:0;color:#6e4a2e;text-decoration:underline;font:inherit;cursor:pointer;';
+          optsBtn.textContent = t('adPrivacy');
+          optsBtn.onclick = () => {
+            void platformBridge.showPrivacyOptionsForm().then(() => this.forceRender());
+          };
+          legalRow.appendChild(optsBtn);
+        }
         body.appendChild(legalRow);
       }
     }
   }
 
   private async handlePurchase(prod: FurtifiedStoreProduct): Promise<void> {
-    if ((prod.removesAds && this.save.adsRemoved) || (prod.isStarterBundle && this.save.starterPackBought)) {
+    const starterOwned = Boolean(this.save.starterCrownOwned || this.save.starterPackBought);
+    if ((prod.removesAds && this.save.adsRemoved) || (prod.isStarterBundle && starterOwned)) {
       this.showToast(t('alreadyOwned'));
       return;
     }
     const res = await platformBridge.purchaseProduct(prod);
     if (!res.success) {
-      if (!res.cancelled) this.showToast(res.error || t('purchaseFailed'));
+      if (res.pending) {
+        this.showToast(t('pendingPurchase'));
+      } else if (res.alreadyOwned && !prod.isConsumable) {
+        if (prod.removesAds) this.save.adsRemoved = true;
+        if (prod.isStarterBundle) {
+          this.save.starterPackBought = true;
+          this.save.starterCrownOwned = true;
+        }
+        scheduleSave(this.save, true);
+        this.showToast(t('purchasesRestored'));
+        this.forceRender();
+      } else if (!res.cancelled) {
+        this.showToast(res.error || t('purchaseFailed'));
+      }
       return;
     }
+    if (res.transactionId) this.processedTxIds.add(res.transactionId);
     if (prod.removesAds) this.save.adsRemoved = true;
-    if (prod.isStarterBundle) this.save.starterPackBought = true;
+    if (prod.isStarterBundle || prod.grantsStarterCrown) {
+      this.save.starterPackBought = true;
+      this.save.starterCrownOwned = true;
+    }
     if (prod.tunaGrant) this.save.tunaCans += prod.tunaGrant;
     if (prod.dogTagGrant) this.save.dogTags += prod.dogTagGrant;
     scheduleSave(this.save, true);
@@ -2304,17 +2493,7 @@ export class FurtifiedUI {
     this.forceRender();
   }
 
-  private renderPauseModal(): void {
-    const backdrop = document.createElement('div');
-    backdrop.className = 'modal-backdrop';
-    const card = document.createElement('div');
-    card.className = 'modal-card modal-card--compact';
-    card.innerHTML = `
-      <div class="modal-header modal-header--upgrades"><h2 class="modal-title">${ico('gear', 22)} ${t('pauseTitle')}</h2></div>
-      <div class="modal-body"></div>
-    `;
-    const body = card.querySelector('.modal-body')!;
-
+  private appendSettingsControls(body: Element, includePrivacy: boolean): void {
     // 3 Playful Square Icon Toggle Tiles (Music, SFX, Haptics — Zero Wordy Sentences!)
     const toggleRow = document.createElement('div');
     toggleRow.className = 'icon-toggle-row';
@@ -2386,6 +2565,79 @@ export class FurtifiedUI {
     }
     body.appendChild(langGrid);
 
+    if (includePrivacy) {
+      if (platformBridge.isPrivacyOptionsRequired()) {
+        const privacyBtn = document.createElement('button');
+        privacyBtn.className = 'btn-blue btn-full';
+        privacyBtn.textContent = t('adPrivacy');
+        privacyBtn.onclick = () => {
+          void platformBridge.showPrivacyOptionsForm().then(() => this.forceRender());
+        };
+        body.appendChild(privacyBtn);
+      }
+      const privacyUrl = platformBridge.getPrivacyPolicyUrl();
+      if (privacyUrl) {
+        const link = document.createElement('a');
+        link.href = privacyUrl;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.style.cssText =
+          'text-align:center;font-size:12px;font-weight:700;color:#6e4a2e;text-decoration:underline;';
+        link.textContent = t('privacyPolicy');
+        body.appendChild(link);
+      }
+    }
+  }
+
+  private renderSettingsModal(): void {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.onclick = (e) => {
+      if (e.target === backdrop) {
+        soundEngine.play('click');
+        this.settingsOpen = false;
+        this.forceRender();
+      }
+    };
+
+    const card = document.createElement('div');
+    card.className = 'modal-card modal-card--compact';
+    card.innerHTML = `
+      <div class="modal-header modal-header--upgrades">
+        <h2 class="modal-title">${ico('gear', 22)} ${t('settingsTitle')}</h2>
+      </div>
+      <div class="modal-body"></div>
+    `;
+    const header = card.querySelector('.modal-header')!;
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'icon-btn modal-close-btn';
+    closeBtn.innerHTML = ico('close', 17);
+    closeBtn.onclick = () => {
+      soundEngine.play('click');
+      this.settingsOpen = false;
+      this.forceRender();
+    };
+    header.appendChild(closeBtn);
+
+    const body = card.querySelector('.modal-body')!;
+    this.appendSettingsControls(body, true);
+
+    backdrop.appendChild(card);
+    this.root.appendChild(backdrop);
+  }
+
+  private renderPauseModal(): void {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    const card = document.createElement('div');
+    card.className = 'modal-card modal-card--compact';
+    card.innerHTML = `
+      <div class="modal-header modal-header--upgrades"><h2 class="modal-title">${ico('gear', 22)} ${t('pauseTitle')}</h2></div>
+      <div class="modal-body"></div>
+    `;
+    const body = card.querySelector('.modal-body')!;
+    this.appendSettingsControls(body, false);
+
     // 3 Crisp Icon-First Action Buttons (Resume, Retry, Camp)
     const actionRow = document.createElement('div');
     actionRow.className = 'icon-action-row';
@@ -2450,7 +2702,10 @@ export class FurtifiedUI {
       const revBtn = document.createElement('button');
       revBtn.className = 'btn-gold btn-full';
       revBtn.innerHTML = `${ico('heart', 22)} +65% ${ico('ad', 20)}`;
-      revBtn.onclick = () => void this.engine.tryReviveWithAd();
+      revBtn.onclick = async () => {
+        const ok = await this.engine.tryReviveWithAd();
+        if (!ok) this.showToast(t('adNotReady'));
+      };
       body.appendChild(revBtn);
     }
 
@@ -2458,7 +2713,10 @@ export class FurtifiedUI {
       const dblBtn = document.createElement('button');
       dblBtn.className = 'btn-blue btn-full';
       dblBtn.innerHTML = `${ico('ad', 20)} 2× ${ico('tag', 18)} ${ico('tuna', 18)}`;
-      dblBtn.onclick = () => void this.engine.tryDoubleRunLoot();
+      dblBtn.onclick = async () => {
+        const ok = await this.engine.tryDoubleRunLoot();
+        if (!ok) this.showToast(t('adNotReady'));
+      };
       body.appendChild(dblBtn);
     }
 
@@ -2470,7 +2728,7 @@ export class FurtifiedUI {
     hubBtn.title = 'Camp';
     hubBtn.setAttribute('aria-label', 'Camp');
     hubBtn.innerHTML = ico('home', 26);
-    hubBtn.onclick = () => this.engine.returnToTitle();
+    hubBtn.onclick = () => void this.engine.finalizeDefeatAndExit('camp');
     row.appendChild(hubBtn);
 
     const retryBtn = document.createElement('button');
@@ -2478,10 +2736,7 @@ export class FurtifiedUI {
     retryBtn.title = 'Play Again';
     retryBtn.setAttribute('aria-label', 'Play Again');
     retryBtn.innerHTML = `${ico('replay', 26)}`;
-    retryBtn.onclick = () => {
-      if (s.isDailySiege) this.engine.startDailySiege();
-      else this.engine.startNewRun();
-    };
+    retryBtn.onclick = () => void this.engine.finalizeDefeatAndExit('retry');
     row.appendChild(retryBtn);
 
     body.appendChild(row);

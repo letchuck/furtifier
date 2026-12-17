@@ -775,7 +775,7 @@ async function main() {
         badge: 'NON-CONSUMABLE · 4X VALUE',
         title: 'Meowarrior Starter Bundle',
         price: '$1.99',
-        subtitle: '55 Tuna Cans + 150 Dog Tags one-time pack',
+        subtitle: '150 Tuna + 400 Tags + Permanent +10% Loot Crown',
       },
       {
         file: '02_remove_ads.png',
@@ -789,14 +789,14 @@ async function main() {
         badge: 'CONSUMABLE PACK',
         title: 'Pantry Tuna Crate',
         price: '$1.99',
-        subtitle: '60 Tuna Cans + 120 Dog Tags to recruit & upgrade',
+        subtitle: '120 Tuna Cans + 250 Dog Tags to recruit & upgrade',
       },
       {
         file: '04_tuna_pack_mega.png',
         badge: 'CONSUMABLE · POPULAR',
         title: 'Royal Catnip Vault',
         price: '$4.99',
-        subtitle: '180 Tuna Cans + 400 Dog Tags for elite Pawtectors',
+        subtitle: '400 Tuna Cans + 900 Dog Tags for elite Pawtectors',
       },
     ];
     for (const c of iapCards) {

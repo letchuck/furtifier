@@ -86,14 +86,14 @@ const defaultOrientation = defaultLockLandscape
 
 const defaultAdMobAppId =
   readRegexFromFile(codemagicPath, /ADMOB_ANDROID_APP_ID:\s*"([^"]+)"/) ||
-  'ca-app-pub-1572166785119996~9256592114';
+  'ca-app-pub-1572166785119996~8936882127';
 
 const CAP_APP_ID = process.env.CAP_APP_ID || defaultAppId;
 const CAP_APP_NAME = process.env.CAP_APP_NAME || defaultAppName;
 const VERSION_NAME = process.env.ANDROID_VERSION_NAME || defaultVersionName;
 const VERSION_CODE = process.env.ANDROID_VERSION_CODE
-  ? Math.max(10, Number.parseInt(process.env.ANDROID_VERSION_CODE, 10) || 10)
-  : 10 + (Number.parseInt(process.env.PROJECT_BUILD_NUMBER || '0', 10) || 0);
+  ? Math.max(12, Number.parseInt(process.env.ANDROID_VERSION_CODE, 10) || 12)
+  : 12 + (Number.parseInt(process.env.PROJECT_BUILD_NUMBER || '0', 10) || 0);
 const ORIENTATION = process.env.ANDROID_ORIENTATION || defaultOrientation;
 const ADMOB_ANDROID_APP_ID = process.env.ADMOB_ANDROID_APP_ID || defaultAdMobAppId;
 const USES_NOTIFICATIONS =
@@ -276,16 +276,19 @@ if (existsSync(STYLES_PATH)) {
       `$1\n        <item name="android:windowBackground">@color/splashBackground</item>\n        <item name="windowSplashScreenBackground">@color/splashBackground</item>\n        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>`
     );
   }
-  if (!styles.includes('android:statusBarColor')) {
+  // Remove deprecated API 35+ statusBarColor / navigationBarColor items if present
+  styles = styles.replace(/^\s*<item name="android:statusBarColor">[\s\S]*?<\/item>\r?\n/gm, '');
+  styles = styles.replace(/^\s*<item name="android:navigationBarColor">[\s\S]*?<\/item>\r?\n/gm, '');
+  if (!styles.includes('android:windowLayoutInDisplayCutoutMode')) {
     styles = styles.replace(
       /(<style name="AppTheme\.NoActionBar"[^>]*>)/,
-      `$1\n        <item name="android:windowBackground">@color/splashBackground</item>\n        <item name="android:statusBarColor">@android:color/transparent</item>\n        <item name="android:navigationBarColor">@android:color/transparent</item>\n        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>`
+      `$1\n        <item name="android:windowBackground">@color/splashBackground</item>\n        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>`
     );
   }
   writeFileSync(STYLES_PATH, styles, 'utf8');
 }
 
-// 6. Patch MainActivity.java for clean edge-to-edge immersive fullscreen (Android 15/16 safe)
+// 6. Patch MainActivity.java for clean edge-to-edge immersive fullscreen + display cutout insets (Android 15/16 safe)
 function findMainActivity(dir) {
   if (!existsSync(dir)) return null;
   for (const entry of readdirSync(dir)) {
@@ -309,16 +312,31 @@ if (mainActivityPath) {
   const mainActivityJava = `${pkgLine}
 
 import android.os.Bundle;
+import android.webkit.WebView;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private int lastCutoutTopDp = 0;
+    private int lastCutoutBottomDp = 0;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         enableImmersiveFullscreen();
+        configureWebViewMedia();
+        bindDisplayCutoutInsets();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        configureWebViewMedia();
+        injectSafeAreaVars(lastCutoutTopDp, lastCutoutBottomDp);
     }
 
     @Override
@@ -326,7 +344,37 @@ public class MainActivity extends BridgeActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             enableImmersiveFullscreen();
+            injectSafeAreaVars(lastCutoutTopDp, lastCutoutBottomDp);
         }
+    }
+
+    private void configureWebViewMedia() {
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+        }
+    }
+
+    private void bindDisplayCutoutInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(getWindow().getDecorView(), (view, windowInsets) -> {
+            Insets cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout());
+            float density = getResources().getDisplayMetrics().density;
+            if (density <= 0f) density = 1f;
+            lastCutoutTopDp = Math.round(cutout.top / density);
+            lastCutoutBottomDp = Math.round(cutout.bottom / density);
+            injectSafeAreaVars(lastCutoutTopDp, lastCutoutBottomDp);
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(getWindow().getDecorView());
+    }
+
+    private void injectSafeAreaVars(int topDp, int bottomDp) {
+        if (this.bridge == null) return;
+        WebView webView = this.bridge.getWebView();
+        if (webView == null) return;
+        final String js =
+            "document.documentElement.style.setProperty('--android-safe-top','" + topDp + "px');" +
+            "document.documentElement.style.setProperty('--android-safe-bottom','" + bottomDp + "px');";
+        webView.post(() -> webView.evaluateJavascript(js, null));
     }
 
     private void enableImmersiveFullscreen() {
@@ -343,7 +391,7 @@ public class MainActivity extends BridgeActivity {
 }
 `;
   writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
-  console.log(`[patch_android] Patched ${path.relative(ROOT, mainActivityPath)} (immersive fullscreen)`);
+  console.log(`[patch_android] Patched ${path.relative(ROOT, mainActivityPath)} (immersive fullscreen + cutout insets + media playback)`);
 }
 
 // 7. Copy pre-generated Android launcher icons, adaptive icons, splash & notification icons

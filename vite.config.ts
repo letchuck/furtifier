@@ -49,6 +49,14 @@ export default defineConfig(({ mode }) => {
   const isIos = mode === 'ios' || process.env.VITE_PLATFORM === 'ios';
   const isMobile = isIos || isAndroid;
   const outDir = isAndroid ? 'dist-android' : isIos ? 'dist-ios' : 'dist';
+  // Read Android versionName from codemagic.yaml so Android telemetry matches Play Console (2.0.2)
+  let androidVersion = gameVersion;
+  const cmPath = path.resolve(__dirname, 'codemagic.yaml');
+  if (isAndroid && existsSync(cmPath)) {
+    const m = readFileSync(cmPath, 'utf8').match(/ANDROID_VERSION_NAME:\s*"([^"]+)"/);
+    if (m) androidVersion = m[1].trim();
+  }
+  const resolvedVersion = isAndroid ? androidVersion : gameVersion;
 
   return {
     base: './',
@@ -62,6 +70,7 @@ export default defineConfig(({ mode }) => {
     },
     define: {
       'import.meta.env.VITE_PLATFORM': JSON.stringify(isMobile ? 'ios' : 'playgama'),
+      'import.meta.env.VITE_GAME_VERSION': JSON.stringify(resolvedVersion),
     },
     plugins: [platformHtmlPlugin(isMobile, outDir)],
     server: {

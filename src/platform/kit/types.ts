@@ -34,6 +34,8 @@ export interface BillingProductInput {
 export interface BillingPurchaseResult {
   success: boolean;
   cancelled?: boolean;
+  pending?: boolean;
+  alreadyOwned?: boolean;
   error?: string;
   transactionId?: string;
 }
@@ -90,7 +92,7 @@ export interface PlatformAdapter {
   storageGet(keys: string[]): Promise<Array<string | null>>;
   storageSet(keys: string[], values: string[]): Promise<void>;
 
-  showInterstitial(placement?: string): void;
+  showInterstitial(placement?: string): Promise<void> | void;
   showRewarded(placement?: string): Promise<boolean>;
 
   haptic(style: HapticStyle): void;
@@ -104,5 +106,9 @@ export interface PlatformAdapter {
   getLocalizedPrice?(productId: string, fallbackPrice: string): string;
   purchaseProduct?(product: BillingProductInput): Promise<BillingPurchaseResult>;
   restorePurchases?(): Promise<string[]>;
+  onTransactionUpdated?(cb: (productId: string, transactionId?: string) => void): void;
+  setBackButtonHandler?(handler: () => boolean): void;
   getPrivacyPolicyUrl?(): string | null;
+  isPrivacyOptionsRequired?(): boolean;
+  showPrivacyOptionsForm?(): Promise<boolean>;
 }

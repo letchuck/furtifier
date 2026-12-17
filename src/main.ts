@@ -38,6 +38,11 @@ async function bootstrap(): Promise<void> {
   });
   ui = new FurtifiedUI(uiRoot, engine, save);
 
+  platformBridge.setBackButtonHandler(() => ui?.handleBackButton() ?? false);
+  platformBridge.onTransactionUpdated((productId, transactionId) => {
+    ui?.handleTransactionUpdated(productId, transactionId);
+  });
+
   platformBridge.onPauseStateChange((paused) => {
     engine.setPlatformPaused(paused);
     soundEngine.setPaused(paused);

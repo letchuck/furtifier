@@ -1039,10 +1039,25 @@ export function rollRandomCat(guaranteeEpicPlus = false, excludeIds: string[] = 
   return pool[0];
 }
 
-export function rollRelicChoices(currentStacks: Partial<Record<RelicId, number>>, count = 3): RelicDef[] {
+export function rollRelicChoices(
+  currentStacks: Partial<Record<RelicId, number>>,
+  count = 3,
+  excludeIds: readonly RelicId[] = []
+): RelicDef[] {
   const eligible = RELIC_POOL.filter((r) => (currentStacks[r.id] || 0) < r.maxStacks);
-  const shuffled = eligible.slice().sort(() => Math.random() - 0.5);
-  return shuffled.slice(0, count);
+  if (excludeIds.length === 0) {
+    return eligible.slice().sort(() => Math.random() - 0.5).slice(0, count);
+  }
+  const preferred = eligible
+    .filter((r) => !excludeIds.includes(r.id))
+    .sort(() => Math.random() - 0.5);
+  if (preferred.length >= count) {
+    return preferred.slice(0, count);
+  }
+  const fallback = eligible
+    .filter((r) => excludeIds.includes(r.id))
+    .sort(() => Math.random() - 0.5);
+  return [...preferred, ...fallback].slice(0, count);
 }
 
 const MISSION_TEMPLATES: Array<{

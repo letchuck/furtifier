@@ -43,6 +43,7 @@ import {
   ActiveSynergy,
   CommanderId,
   DailyMutatorDef,
+  DailyMutatorId,
   DogKind,
   GameScreen,
   GlobalAuraStat,
@@ -111,6 +112,7 @@ export interface HudSnapshot {
   screen: GameScreen;
   tierId: WorldTierId;
   isDailySiege: boolean;
+  dailyMutatorId: DailyMutatorId | '';
   dailyMutatorName: string;
   wave: number;
   waveProgress: number;
@@ -216,6 +218,11 @@ export class FurtifiedEngine {
 
   private watchedRewardedThisRun = false;
   private reviveAvailable = true;
+  private isNewBestThisRun = false;
+  private runFinalized = false;
+  private crownTagRemainder = 0;
+  private crownTunaRemainder = 0;
+  private rallyHintAlpha = 0;
   private summary: RunSummary | null = null;
 
   private relicStacks: Partial<Record<RelicId, number>> = {};
@@ -381,11 +388,12 @@ export class FurtifiedEngine {
     this.height = Math.max(480, Math.round(rect?.height || window.innerHeight));
     const isTouch = platformBridge.isTouchDevice();
     const rawDpr = window.devicePixelRatio || 1;
-    this.dpr = isTouch ? Math.min(1.25, rawDpr) : Math.min(2, rawDpr);
-    const maxW = isTouch ? 1280 : 2560;
-    const maxH = isTouch ? 1280 : 2560;
-    this.canvas.width = Math.min(maxW, Math.round(this.width * this.dpr));
-    this.canvas.height = Math.min(maxH, Math.round(this.height * this.dpr));
+    const targetDpr = isTouch ? Math.min(1.75, rawDpr) : Math.min(2, rawDpr);
+    const maxDim = isTouch ? 2048 : 2560;
+    const fitScale = Math.min(targetDpr, maxDim / this.width, maxDim / this.height);
+    this.dpr = fitScale;
+    this.canvas.width = Math.max(1, Math.round(this.width * fitScale));
+    this.canvas.height = Math.max(1, Math.round(this.height * fitScale));
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
     this.dirtyStoppedFrame = true;
@@ -463,6 +471,11 @@ export class FurtifiedEngine {
     this.activeSynergies = computeActiveSynergies(this.save.equippedSquad, this.save.unlockedSlots);
     this.watchedRewardedThisRun = false;
     this.reviveAvailable = true;
+    this.isNewBestThisRun = false;
+    this.runFinalized = false;
+    this.crownTagRemainder = 0;
+    this.crownTunaRemainder = 0;
+    this.rallyHintAlpha = !this.save.hasUsedRally ? 1 : 0;
     this.summary = null;
     this.focusedDogId = null;
     this.catnipTimer = 0;
@@ -798,7 +811,8 @@ export class FurtifiedEngine {
     if (!ok) return false;
     this.watchedRewardedThisRun = true;
     this.relicRerollUsed = true;
-    this.relicDraftChoices = rollRelicChoices(this.relicStacks, 3);
+    const excludeIds = this.relicDraftChoices.map((r) => r.id);
+    this.relicDraftChoices = rollRelicChoices(this.relicStacks, 3, excludeIds);
     soundEngine.play('relic');
     this.hudDirty = true;
     this.pushHud();
@@ -948,6 +962,7 @@ export class FurtifiedEngine {
         this.spawnRing(c.x, c.y, 10, 38, '#6ec6ff', 0.35);
       }
       for (const d of this.dogs) {
+        if (d.dead) continue;
         const dist = Math.hypot(d.x, d.y) || 1;
         if (dist < 190) {
           const push = DEF_KNOCK_FORCE(d.kind) * 1.45;
@@ -959,6 +974,7 @@ export class FurtifiedEngine {
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         if (this.projectiles[i].fromEnemy) this.projectiles.splice(i, 1);
       }
+      this.sweepDeadDogs();
     }
 
     this.hudDirty = true;
@@ -987,6 +1003,7 @@ export class FurtifiedEngine {
       if (this.projectiles[i].fromEnemy) this.projectiles.splice(i, 1);
     }
     for (const d of this.dogs) {
+      if (d.dead) continue;
       const dist = Math.hypot(d.x, d.y) || 1;
       const pushDist = Math.max(dist, this.hero.range + 45);
       d.x = (d.x / dist) * pushDist;
@@ -1042,7 +1059,7 @@ export class FurtifiedEngine {
         const dmg = Math.round(this.getHeroDamage() * (0.85 * bellStacks));
         for (let i = this.dogs.length - 1; i >= 0; i--) {
           const d = this.dogs[i];
-          if (d.burrowed) continue;
+          if (d.dead || d.burrowed) continue;
           const dist = Math.hypot(d.x - rx, d.y - ry);
           if (dist <= 72 + d.radius) {
             const a = Math.atan2(d.y - ry, d.x - rx);
@@ -1072,13 +1089,14 @@ export class FurtifiedEngine {
         const tdmg = Math.round(this.getHeroDamage() * (1.6 + thunderStacks * 0.85));
         for (let i = this.dogs.length - 1; i >= 0; i--) {
           const d = this.dogs[i];
-          if (d.burrowed) continue;
+          if (d.dead || d.burrowed) continue;
           if (Math.hypot(d.x - rx, d.y - ry) <= 86 + d.radius) {
             const a = Math.atan2(d.y - ry, d.x - rx);
             this.damageDog(d, tdmg, true, a, 135);
           }
         }
       }
+      this.sweepDeadDogs();
     };
 
     const placeRally = (clientX: number, clientY: number, isDrag: boolean) => {
@@ -1134,11 +1152,15 @@ export class FurtifiedEngine {
       }
 
       if (!isDrag) {
+        if (!this.save.hasUsedRally) {
+          this.save.hasUsedRally = true;
+          scheduleSave(this.save);
+        }
         this.noteMission('rally', 1);
         let hitDog: SimDog | null = null;
         let bestDist = 36;
         for (const d of this.dogs) {
-          if (d.burrowed) continue;
+          if (d.dead || d.burrowed) continue;
           const dd = Math.hypot(d.x - wx, d.y - wy);
           if (dd < d.radius + 18 && dd < bestDist) {
             bestDist = dd;
@@ -1257,7 +1279,12 @@ export class FurtifiedEngine {
       this.updateBiomeHazards(dt);
       this.updateRelicSystems(dt);
       this.updateWaveSpawning(dt);
-      const bossAliveNow = this.dogs.some((d) => DOG_DEFS[d.kind].isBoss);
+      if (this.save.hasUsedRally || this.wave > 1) {
+        if (this.rallyHintAlpha > 0) this.rallyHintAlpha = Math.max(0, this.rallyHintAlpha - dt * 2.4);
+      } else {
+        this.rallyHintAlpha = Math.min(1, this.rallyHintAlpha + dt * 2.5);
+      }
+      const bossAliveNow = this.dogs.some((d) => !d.dead && DOG_DEFS[d.kind].isBoss);
       soundEngine.setMusicMode(bossAliveNow ? 'boss' : 'battle');
       soundEngine.setFrenzyTempo(this.catnipTimer > 0 || this.laser.active);
     } else if (this.screen === 'title') {
@@ -1266,6 +1293,7 @@ export class FurtifiedEngine {
 
     if (this.screen === 'defeat') {
       // Freeze combat after Keep falls; only let lingering particles & corpses settle cleanly.
+      this.sweepDeadDogs();
       this.updateParticlesAndTexts(dt);
       return;
     }
@@ -1275,7 +1303,19 @@ export class FurtifiedEngine {
     this.updateDogs(dt);
     this.updateTelegraphs(dt);
     this.updateProjectiles(dt);
+    this.sweepDeadDogs();
     this.updateParticlesAndTexts(dt);
+  }
+
+  private sweepDeadDogs(): void {
+    let write = 0;
+    for (let read = 0; read < this.dogs.length; read++) {
+      const d = this.dogs[read];
+      if (d && !d.dead) {
+        this.dogs[write++] = d;
+      }
+    }
+    this.dogs.length = write;
   }
 
   private updateRelicSystems(dt: number): void {
@@ -1303,7 +1343,7 @@ export class FurtifiedEngine {
         for (const saw of this.saws) {
           for (let j = this.dogs.length - 1; j >= 0; j--) {
             const d = this.dogs[j];
-            if (d.burrowed) continue;
+            if (d.dead || d.burrowed) continue;
             if (Math.hypot(d.x - saw.x, d.y - saw.y) <= d.radius + 17) {
               const pushA = Math.atan2(d.y, d.x);
               this.damageDog(d, sawDmg, false, pushA, 65);
@@ -1331,7 +1371,7 @@ export class FurtifiedEngine {
           const by = Math.sin(this.laserBeam.angle);
           for (let j = this.dogs.length - 1; j >= 0; j--) {
             const d = this.dogs[j];
-            if (d.burrowed) continue;
+            if (d.dead || d.burrowed) continue;
             const proj = d.x * bx + d.y * by;
             if (proj > 12 && proj < this.laserBeam.length + d.radius) {
               const perp = Math.abs(d.x * -by + d.y * bx);
@@ -1346,7 +1386,7 @@ export class FurtifiedEngine {
       } else {
         this.laserDroneCd -= dt;
         if (this.laserDroneCd <= 0) {
-          const target = this.dogs.find((d) => !d.burrowed && Math.hypot(d.x, d.y) <= this.hero.range + 40);
+          const target = this.dogs.find((d) => !d.dead && !d.burrowed && Math.hypot(d.x, d.y) <= this.hero.range + 40);
           if (target) {
             this.laserDroneCd = Math.max(3.6, 7.2 - (droneStacks - 1) * 0.9);
             const baseA = Math.atan2(target.y, target.x);
@@ -1401,7 +1441,7 @@ export class FurtifiedEngine {
         if (hz.tickTimer <= 0) {
           hz.tickTimer = 0.25;
           for (const d of this.dogs) {
-            if (!d.burrowed && Math.hypot(d.x - hz.x, d.y - hz.y) <= hz.radius + d.radius) {
+            if (!d.dead && !d.burrowed && Math.hypot(d.x - hz.x, d.y - hz.y) <= hz.radius + d.radius) {
               const a = Math.atan2(d.y - hz.y, d.x - hz.x) + 0.8;
               d.knockVx += Math.cos(a) * 110;
               d.knockVy += Math.sin(a) * 110;
@@ -1518,7 +1558,8 @@ export class FurtifiedEngine {
 
   private updateTitleDemoSpawning(dt: number): void {
     this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0 && this.dogs.length < 4) {
+    const aliveDogs = this.dogs.reduce((n, d) => n + (d.dead ? 0 : 1), 0);
+    if (this.spawnTimer <= 0 && aliveDogs < 4) {
       this.spawnTimer = 2.0;
       this.spawnDog(Math.random() < 0.25 ? 'poodle' : 'grunt', 1);
     }
@@ -1575,7 +1616,7 @@ export class FurtifiedEngine {
       }
     }
 
-    const bossAlive = isBossWave && this.dogs.some((d) => DOG_DEFS[d.kind].isBoss);
+    const bossAlive = isBossWave && this.dogs.some((d) => !d.dead && DOG_DEFS[d.kind].isBoss);
     if (this.waveTimer >= this.waveDuration && !bossAlive) {
       this.advanceWave();
     }
@@ -1702,6 +1743,7 @@ export class FurtifiedEngine {
       if (clearedWave > prevDailyBest) {
         this.save.dailySiegeDate = todayKey;
         this.save.dailySiegeBestWave = clearedWave;
+        this.isNewBestThisRun = true;
         if (
           clearedWave >= this.activeDailyMutator.targetWave &&
           this.save.dailySiegeClaimedDate !== todayKey &&
@@ -1714,6 +1756,7 @@ export class FurtifiedEngine {
       }
     } else if (clearedWave > (this.save.tierBestWaves[tierId] || 0)) {
       this.save.tierBestWaves[tierId] = clearedWave;
+      this.isNewBestThisRun = true;
       // Check if clearing the Tier unlock wave (Wave 10) unlocks the next World Tier!
       const nextTierId = (tierId + 1) as WorldTierId;
       const unlockWave = WORLD_TIER_BY_ID[nextTierId]?.unlockWaveTarget || 10;
@@ -1786,14 +1829,14 @@ export class FurtifiedEngine {
 
     let target: SimDog | null = null;
     if (this.focusedDogId !== null) {
-      const f = this.dogs.find((d) => d.id === this.focusedDogId);
+      const f = this.dogs.find((d) => !d.dead && d.id === this.focusedDogId);
       if (f && !f.burrowed && Math.hypot(f.x, f.y) <= range + f.radius) target = f;
       else if (!f) this.focusedDogId = null;
     }
     if (!target) {
       let bestDist = range;
       for (const d of this.dogs) {
-        if (d.burrowed) continue;
+        if (d.dead || d.burrowed) continue;
         const dist = Math.hypot(d.x, d.y) - d.radius;
         if (dist <= bestDist) {
           bestDist = dist;
@@ -1913,7 +1956,7 @@ export class FurtifiedEngine {
           let nearDog: SimDog | null = null;
           let nearDist = 48;
           for (const d of this.dogs) {
-            if (d.burrowed) continue;
+            if (d.dead || d.burrowed) continue;
             const dd = Math.hypot(d.x - cat.x, d.y - cat.y);
             if (dd < nearDist + d.radius) {
               nearDist = dd;
@@ -1936,7 +1979,7 @@ export class FurtifiedEngine {
         let bestScore = Infinity;
 
         for (const d of this.dogs) {
-          if (d.burrowed) continue;
+          if (d.dead || d.burrowed) continue;
           const dFromAnchor = Math.hypot(d.x - searchAnchorX, d.y - searchAnchorY);
           const dFromKeep = Math.hypot(d.x, d.y);
           if (dFromAnchor > maxEngageR && dFromKeep > rangeBound + 25) continue;
@@ -2062,6 +2105,7 @@ export class FurtifiedEngine {
   }
 
   private performCatAttack(cat: SimCat, def: (typeof CAT_BY_ID)[string], target: SimDog): void {
+    if (!target || target.dead) return;
     const baseDmg = this.getCatDamage(cat);
     cat.hitCount += 1;
 
@@ -2128,7 +2172,7 @@ export class FurtifiedEngine {
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.022);
       for (let k = this.dogs.length - 1; k >= 0; k--) {
         const other = this.dogs[k];
-        if (other.id === target.id || other.burrowed) continue;
+        if (other.dead || other.id === target.id || other.burrowed) continue;
         if (Math.hypot(other.x - target.x, other.y - target.y) <= 62 + other.radius) {
           const a = Math.atan2(other.y - target.y, other.x - target.x);
           this.damageDog(other, Math.round(dmg * 0.65), false, a, 70);
@@ -2138,7 +2182,7 @@ export class FurtifiedEngine {
 
     if (def.trait === 'cleave' || (cat.tier >= 2 && def.role === 'melee')) {
       for (const other of this.dogs) {
-        if (other.id === target.id) continue;
+        if (other.dead || other.burrowed || other.id === target.id) continue;
         if (Math.hypot(other.x - target.x, other.y - target.y) <= 44) {
           this.damageDog(other, Math.round(dmg * 0.65), false, angle, 24);
         }
@@ -2148,6 +2192,7 @@ export class FurtifiedEngine {
       this.spawnRing(cat.x, cat.y, 16, 72, '#ffd54f', 0.35);
       this.cameraShake = Math.max(this.cameraShake, 0.25);
       for (const other of this.dogs) {
+        if (other.dead || other.burrowed) continue;
         if (Math.hypot(other.x - cat.x, other.y - cat.y) <= 72) {
           const a = Math.atan2(other.y - cat.y, other.x - cat.x);
           this.damageDog(other, Math.round(dmg * 0.9), true, a, 120);
@@ -2161,6 +2206,7 @@ export class FurtifiedEngine {
   private updateDogs(dt: number): void {
     for (let i = this.dogs.length - 1; i >= 0; i--) {
       const dog = this.dogs[i];
+      if (!dog || dog.dead) continue;
       const def = DOG_DEFS[dog.kind];
       dog.focused = dog.id === this.focusedDogId;
       dog.attackAnim = Math.max(0, dog.attackAnim - dt * 4);
@@ -2191,7 +2237,7 @@ export class FurtifiedEngine {
           this.spawnBurst(dog.x, dog.y, '#ffd740', 1);
         }
         if (Math.hypot(dog.x, dog.y) > SPAWN_RADIUS + 42) {
-          this.dogs.splice(i, 1);
+          dog.dead = true;
           if (this.focusedDogId === dog.id) this.focusedDogId = null;
           this.spawnFloatText(
             Math.max(-140, Math.min(140, dog.x * 0.55)),
@@ -2231,7 +2277,7 @@ export class FurtifiedEngine {
         dog.specialCooldown = 3.6;
         let healedAny = false;
         for (const ally of this.dogs) {
-          if (ally.burrowed || ally.hp >= ally.maxHp) continue;
+          if (ally.dead || ally.burrowed || ally.hp >= ally.maxHp) continue;
           if (Math.hypot(ally.x - dog.x, ally.y - dog.y) <= 95) {
             const healAmt = Math.max(2, Math.round(ally.maxHp * 0.18));
             ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
@@ -2250,7 +2296,7 @@ export class FurtifiedEngine {
         dog.specialCooldown = 2.6;
         let buffed = false;
         for (const ally of this.dogs) {
-          if (ally.id === dog.id || ally.burrowed) continue;
+          if (ally.dead || ally.id === dog.id || ally.burrowed) continue;
           if (Math.hypot(ally.x - dog.x, ally.y - dog.y) <= 115) {
             ally.hasteTimer = Math.max(ally.hasteTimer, 2.5);
             buffed = true;
@@ -2423,7 +2469,7 @@ export class FurtifiedEngine {
       const tel = this.telegraphs[i];
       let source: SimDog | undefined;
       if (tel.sourceDogId !== 0) {
-        source = this.dogs.find((d) => d.id === tel.sourceDogId);
+        source = this.dogs.find((d) => !d.dead && d.id === tel.sourceDogId);
         if (!source) {
           // Source killed before detonation — telegraph cancelled!
           this.telegraphs.splice(i, 1);
@@ -2453,7 +2499,7 @@ export class FurtifiedEngine {
         if (tel.isMeteor) {
           for (let j = this.dogs.length - 1; j >= 0; j--) {
             const d = this.dogs[j];
-            if (!d.burrowed && Math.hypot(d.x - tel.x, d.y - tel.y) <= tel.radius + d.radius) {
+            if (!d.dead && !d.burrowed && Math.hypot(d.x - tel.x, d.y - tel.y) <= tel.radius + d.radius) {
               const a = Math.atan2(d.y - tel.y, d.x - tel.x);
               this.damageDog(d, Math.round(tel.damage * 1.4), true, a, 95);
             }
@@ -2466,8 +2512,8 @@ export class FurtifiedEngine {
 
         // Sapper self-destructs after exploding
         if (tel.isSapper && source) {
-          const idx = this.dogs.indexOf(source);
-          if (idx !== -1) this.dogs.splice(idx, 1);
+          source.dead = true;
+          if (this.focusedDogId === source.id) this.focusedDogId = null;
         }
       }
     }
@@ -2547,7 +2593,7 @@ export class FurtifiedEngine {
       let removed = false;
       for (let j = this.dogs.length - 1; j >= 0; j--) {
         const d = this.dogs[j];
-        if (d.burrowed || p.hitIds.has(d.id)) continue;
+        if (!d || d.dead || d.burrowed || p.hitIds.has(d.id)) continue;
         const dist = Math.hypot(d.x - p.x, d.y - p.y);
         if (dist <= d.radius + p.radius + 3) {
           p.hitIds.add(d.id);
@@ -2562,7 +2608,7 @@ export class FurtifiedEngine {
             }
             for (let k = this.dogs.length - 1; k >= 0; k--) {
               const target = this.dogs[k];
-              if (target.burrowed) continue;
+              if (!target || target.dead || target.burrowed) continue;
               if (Math.hypot(target.x - p.x, target.y - p.y) <= p.splashRadius + target.radius) {
                 if (p.slowDur > 0) target.slowTimer = Math.max(target.slowTimer, p.slowDur);
                 this.damageDog(target, p.damage, p.kind === 'mortar', angle, p.knockback);
@@ -2612,7 +2658,7 @@ export class FurtifiedEngine {
     let best: SimDog | null = null;
     let bestD = maxDist;
     for (const d of this.dogs) {
-      if (d.burrowed || exclude.has(d.id)) continue;
+      if (d.dead || d.burrowed || exclude.has(d.id)) continue;
       const dist = Math.hypot(d.x - x, d.y - y);
       if (dist < bestD) {
         bestD = dist;
@@ -2657,8 +2703,7 @@ export class FurtifiedEngine {
     hitAngle: number,
     knockback: number
   ): void {
-    const idx = this.dogs.indexOf(dog);
-    if (idx === -1) return;
+    if (!dog || dog.dead) return;
 
     const swiftTier = this.getSynergyTier('swift');
     const synCrit = swiftTier === 2 ? 22 : swiftTier === 1 ? 12 : 0;
@@ -2699,12 +2744,13 @@ export class FurtifiedEngine {
     );
 
     if (dog.hp <= 0) {
-      this.killDog(idx, dog, hitAngle);
+      this.killDog(dog, hitAngle);
     }
   }
 
-  private killDog(idx: number, dog: SimDog, hitAngle = 0, chainDepth = 0): void {
-    this.dogs.splice(idx, 1);
+  private killDog(dog: SimDog, hitAngle = 0, chainDepth = 0): void {
+    if (!dog || dog.dead) return;
+    dog.dead = true;
     if (this.focusedDogId === dog.id) this.focusedDogId = null;
 
     const def = DOG_DEFS[dog.kind];
@@ -2758,7 +2804,7 @@ export class FurtifiedEngine {
       const fdmg = Math.max(3, Math.round(this.getHeroDamage() * (0.85 + frostStacks * 0.45)));
       for (let k = this.dogs.length - 1; k >= 0; k--) {
         const other = this.dogs[k];
-        if (other.burrowed) continue;
+        if (!other || other.dead || other.burrowed) continue;
         if (Math.hypot(other.x - dog.x, other.y - dog.y) <= 95 + other.radius) {
           other.slowTimer = Math.max(other.slowTimer, 3.2);
           const a = Math.atan2(other.y - dog.y, other.x - dog.x);
@@ -2780,7 +2826,7 @@ export class FurtifiedEngine {
       );
       for (let k = this.dogs.length - 1; k >= 0; k--) {
         const other = this.dogs[k];
-        if (other.burrowed) continue;
+        if (!other || other.dead || other.burrowed) continue;
         if (Math.hypot(other.x - dog.x, other.y - dog.y) <= 62 + other.radius) {
           const a = Math.atan2(other.y - dog.y, other.x - dog.x);
           other.hp -= pdmg;
@@ -2788,7 +2834,7 @@ export class FurtifiedEngine {
           other.hitSquash = 1;
           this.spawnFloatText(other.x, other.y - other.radius - 4, `${pdmg}`, '#ff9100', 0.95);
           if (other.hp <= 0) {
-            this.killDog(k, other, a, chainDepth + 1);
+            this.killDog(other, a, chainDepth + 1);
           }
         }
       }
@@ -2816,6 +2862,7 @@ export class FurtifiedEngine {
       : this.getTierDef().rewardMult;
     const tagAura = 1 + this.globalAuras.tagGain / 100;
     const tunaAura = 1 + this.globalAuras.tunaGain / 100;
+    const hasStarterCrown = Boolean(this.save.starterCrownOwned || this.save.starterPackBought);
 
     const tagChance = Math.min(
       1,
@@ -2823,10 +2870,16 @@ export class FurtifiedEngine {
         (1 + this.save.permUpgrades.bonusTags * 0.15 + fishbowlStacks * 0.25 + luckyStacks * 0.3)
     );
     if (Math.random() < tagChance) {
-      const tags = Math.max(
+      const baseTags = Math.max(
         1,
         Math.round((def.dogTagAmount + Math.floor(this.save.permUpgrades.bonusTags * 0.35)) * tierReward * tagAura)
       );
+      let tags = baseTags;
+      if (hasStarterCrown) {
+        const boosted = baseTags * 1.1 + this.crownTagRemainder;
+        tags = Math.max(1, Math.floor(boosted + 1e-6));
+        this.crownTagRemainder = Math.max(0, boosted - tags);
+      }
       this.runDogTags += tags;
       this.save.dogTags += tags;
       this.spawnMagneticLoot(dog.x + 8, dog.y - 4, 'tag', -10, -245);
@@ -2834,10 +2887,16 @@ export class FurtifiedEngine {
 
     const tunaChance = Math.min(1, def.tunaChance * (1 + this.save.permUpgrades.bonusTuna * 0.12));
     if (Math.random() < tunaChance) {
-      const tuna = Math.max(
+      const baseTuna = Math.max(
         1,
         Math.round((def.tunaAmount + Math.floor(this.save.permUpgrades.bonusTuna * 0.25)) * tierReward * tunaAura)
       );
+      let tuna = baseTuna;
+      if (hasStarterCrown) {
+        const boosted = baseTuna * 1.1 + this.crownTunaRemainder;
+        tuna = Math.max(1, Math.floor(boosted + 1e-6));
+        this.crownTunaRemainder = Math.max(0, boosted - tuna);
+      }
       this.runTunaCans += tuna;
       this.save.tunaCans += tuna;
       this.spawnMagneticLoot(dog.x - 8, dog.y - 6, 'tuna', 45, -245);
@@ -2891,22 +2950,27 @@ export class FurtifiedEngine {
     platformBridge.haptic('warning', this.save.hapticsEnabled);
 
     const tierId = this.activeRunTierId;
-    let isNewBest = false;
-    if (this.activeDailyMutator) {
-      const todayKey = getTodayDailySiege().dateKey;
-      const prevDaily =
-        this.save.dailySiegeDate === todayKey ? this.save.dailySiegeBestWave : 0;
-      isNewBest = this.wave > prevDaily;
-      if (isNewBest) {
-        this.save.dailySiegeDate = todayKey;
-        this.save.dailySiegeBestWave = this.wave;
+    const clearedWave = Math.max(0, this.wave - 1);
+    if (clearedWave > 0) {
+      if (this.activeDailyMutator) {
+        const todayKey = getTodayDailySiege().dateKey;
+        const prevDaily =
+          this.save.dailySiegeDate === todayKey ? this.save.dailySiegeBestWave : 0;
+        if (clearedWave > prevDaily) {
+          this.save.dailySiegeDate = todayKey;
+          this.save.dailySiegeBestWave = clearedWave;
+          this.isNewBestThisRun = true;
+        }
+      } else {
+        if (clearedWave > (this.save.tierBestWaves[tierId] || 0)) {
+          this.save.tierBestWaves[tierId] = clearedWave;
+          this.isNewBestThisRun = true;
+        }
+        if (clearedWave > this.save.bestWave) {
+          this.save.bestWave = clearedWave;
+        }
       }
-    } else {
-      isNewBest = this.wave > (this.save.tierBestWaves[tierId] || 0);
-      if (isNewBest) this.save.tierBestWaves[tierId] = this.wave;
-      if (this.wave > this.save.bestWave) this.save.bestWave = this.wave;
     }
-    this.save.totalRuns += 1;
     scheduleSave(this.save, true);
 
     let relicTotal = 0;
@@ -2917,7 +2981,7 @@ export class FurtifiedEngine {
       isDailySiege: Boolean(this.activeDailyMutator),
       dailyMutatorName: this.activeDailyMutator?.name,
       waveReached: this.wave,
-      isNewBest,
+      isNewBest: this.isNewBestThisRun,
       kills: this.kills,
       bossesSlain: this.bossesSlain,
       durationSec: this.runTime,
@@ -2930,17 +2994,32 @@ export class FurtifiedEngine {
       newlyUnlockedTier: this.newlyUnlockedTier,
     };
 
+    this.hudDirty = true;
+    this.pushHud();
+  }
+
+  public async finalizeDefeatAndExit(action: 'retry' | 'camp'): Promise<void> {
+    if (this.runFinalized) return;
+    this.runFinalized = true;
+    const isDaily = Boolean(this.activeDailyMutator);
+
+    this.save.totalRuns += 1;
+    scheduleSave(this.save, true);
     telemetry.trackRunEnded(this.wave, this.kills, this.runTime, this.runDogTags, this.runTunaCans);
 
-    platformBridge.maybeShowRunInterstitial({
+    await platformBridge.maybeShowRunInterstitial({
       adsRemoved: this.save.adsRemoved,
       totalRuns: this.save.totalRuns,
       waveReached: this.wave,
       watchedRewardedThisRun: this.watchedRewardedThisRun,
     });
 
-    this.hudDirty = true;
-    this.pushHud();
+    if (action === 'retry') {
+      if (isDaily) this.startDailySiege();
+      else this.startNewRun();
+    } else {
+      this.returnToTitle();
+    }
   }
 
   private updateParticlesAndTexts(dt: number): void {
@@ -3092,6 +3171,10 @@ export class FurtifiedEngine {
       floatTexts: this.floatTexts,
       loots: this.loots,
       rally: this.rally,
+      rallyHint:
+        this.screen === 'playing' && this.rallyHintAlpha > 0.01
+          ? { alpha: this.rallyHintAlpha, text: t('rallyHint'), x: 0, y: 96 }
+          : undefined,
       titleDemo: this.screen === 'title',
       frenzyBoostActive: this.frenzyBoostTimer > 0,
     };
@@ -3104,6 +3187,7 @@ export class FurtifiedEngine {
       screen: this.screen,
       tierId: this.screen === 'title' ? this.save.selectedTier : this.activeRunTierId,
       isDailySiege: Boolean(this.activeDailyMutator),
+      dailyMutatorId: this.activeDailyMutator?.id || '',
       dailyMutatorName: this.activeDailyMutator?.name || '',
       wave: this.wave,
       waveProgress: Math.min(1, this.waveTimer / Math.max(1, this.waveDuration)),

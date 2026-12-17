@@ -2,9 +2,9 @@
 
 - **Android Package Name:** `com.ikesys.furtified`
 - **App Display Name:** `Furtified!`
-- **AdMob App ID:** `ca-app-pub-1572166785119996~9256592114`
-- **AdMob Interstitial:** `ca-app-pub-1572166785119996/5069935099`
-- **AdMob Rewarded:** `ca-app-pub-1572166785119996/8817608415`
+- **AdMob App ID:** `ca-app-pub-1572166785119996~8936882127`
+- **AdMob Interstitial:** `ca-app-pub-1572166785119996/7958931663`
+- **AdMob Rewarded:** `ca-app-pub-1572166785119996/3169639412`
 
 ## Google Play One-Time Products (Play Console → Monetize → Products → In-app products)
 
@@ -12,10 +12,10 @@ Create these 4 exact product IDs (must match `src/game/store.ts` for `dist-andro
 
 | Product ID | Type | Price (USD) | Name | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `com.ikesys.furtified.starter_bundle` | One-time (Non-consumable) | `$1.99` | Meowarrior Starter Bundle | One-time 4x value pack: 55 Tuna Cans and 150 Dog Tags. |
+| `com.ikesys.furtified.starter_bundle` | One-time (Non-consumable) | `$1.99` | Meowarrior Starter Bundle | 150 Tuna Cans, 400 Dog Tags, and permanent +10% Loot Starter Crown! |
 | `com.ikesys.furtified.remove_ads` | One-time (Non-consumable) | `$2.99` | Remove Interstitial Ads | Zero forced ads forever plus 35 Bonus Tuna Cans. |
-| `com.ikesys.furtified.tuna_pack_small` | One-time (Consumable / Multi-quantity) | `$1.99` | Pantry Tuna Crate | 60 Tuna Cans and 120 Dog Tags to recruit and upgrade. |
-| `com.ikesys.furtified.tuna_pack_mega` | One-time (Consumable / Multi-quantity) | `$4.99` | Royal Catnip Vault | 180 Tuna Cans and 400 Dog Tags for elite Pawtectors. |
+| `com.ikesys.furtified.tuna_pack_small` | One-time (Consumable / Multi-quantity) | `$1.99` | Pantry Tuna Crate | 120 Tuna Cans and 250 Dog Tags to recruit and upgrade. |
+| `com.ikesys.furtified.tuna_pack_mega` | One-time (Consumable / Multi-quantity) | `$4.99` | Royal Catnip Vault | 400 Tuna Cans and 900 Dog Tags for elite Pawtectors. |
 
 > **Note on Consumption:** `@capgo/native-purchases` automatically calls `consumePurchase` for `tuna_pack_small` & `tuna_pack_mega` (`isConsumable: true`) and `acknowledgePurchase` for `starter_bundle` & `remove_ads` (`autoAcknowledgePurchases: true`) so Google Play never auto-refunds purchases after 3 days.
 

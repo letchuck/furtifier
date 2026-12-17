@@ -28,8 +28,8 @@
   --red-dark: #b82026;
   --red-lip: #7a1116;
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--android-safe-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px));
 }
 
 * {
@@ -117,13 +117,64 @@ body,
 }
 
 .sticker-btn--hub {
-  width: 64px;
-  height: 62px;
+  min-width: 68px;
+  min-height: 68px;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .sticker-btn--skill {
-  width: 62px;
-  height: 62px;
+  min-width: 66px;
+  min-height: 68px;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sticker-lbl {
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.2px;
+  color: #fff8de;
+  white-space: nowrap;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow:
+    -1.3px -1.3px 0 var(--cocoa),
+    1.3px -1.3px 0 var(--cocoa),
+    -1.3px 1.3px 0 var(--cocoa),
+    1.3px 1.3px 0 var(--cocoa),
+    0 2px 0 var(--cocoa);
+  pointer-events: none;
+}
+
+.rail-lbl {
+  position: relative;
+  z-index: 3;
+  margin-top: -3px;
+  margin-bottom: 1px;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.05;
+  color: #fff8de;
+  white-space: nowrap;
+  max-width: 52px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow:
+    -1.1px -1.1px 0 var(--cocoa),
+    1.1px -1.1px 0 var(--cocoa),
+    -1.1px 1.1px 0 var(--cocoa),
+    1.1px 1.1px 0 var(--cocoa),
+    0 1.6px 0 var(--cocoa);
+  pointer-events: none;
+}
+
+.rail-upg-btn .rail-cost {
+  margin-top: 0;
 }
 
 .sticker-btn:hover:not(.cooling) {
@@ -382,10 +433,10 @@ body,
 
 .banner-ctrl-btn {
   position: relative;
-  min-width: 34px;
-  height: 32px;
+  min-width: 42px;
+  height: 42px;
   padding: 0 7px;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 2.2px solid var(--cocoa);
   background: linear-gradient(180deg, var(--parch-hi) 0%, var(--parch-mid) 62%, var(--parch-dark) 100%);
   color: var(--ink);
@@ -413,8 +464,8 @@ body,
 }
 
 .sticker-btn--banner {
-  width: 36px;
-  height: 36px;
+  width: 42px;
+  height: 42px;
 }
 
 /* Full-Width Edge-to-Edge Wave Progress Bar along Bottom Lip of Top Banner */
@@ -823,9 +874,9 @@ body,
 }
 
 .tier-arrow {
-  width: 32px;
-  height: 32px;
-  border-radius: 11px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
   border: 2.2px solid var(--cocoa);
   background: linear-gradient(180deg, var(--gold-hi) 0%, var(--gold) 56%, var(--gold-dark) 100%);
   color: var(--ink);
@@ -1244,9 +1295,9 @@ body,
 }
 
 .modal-close-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
   background: linear-gradient(180deg, var(--red-hi) 0%, var(--red-mid) 60%, var(--red-dark) 100%);
   color: #fffef5;
   border: 2.2px solid var(--cocoa);
@@ -2372,9 +2423,9 @@ body,
 }
 
 .cat-sheet-x {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
 }
 
 .cat-sheet-body {
@@ -2671,6 +2722,47 @@ body,
 
 .bestiary-card.locked .bestiary-portrait img {
   filter: brightness(0) opacity(0.5);
+}
+
+.starter-crown-chip {
+  background: linear-gradient(180deg, var(--gold-hi) 0%, var(--gold) 100%);
+  color: var(--ink) !important;
+  border-color: var(--cocoa);
+  font-weight: 800;
+}
+
+/* Narrow Phone (<= 390px) Compact Top Banner Scaling (zero overflow for 4-digit currencies!) */
+@media (max-width: 390px) {
+  .top-banner-row {
+    gap: 5px;
+    padding: 2px 7px 6px;
+    padding-left: max(7px, env(safe-area-inset-left, 0px));
+    padding-right: max(7px, env(safe-area-inset-right, 0px));
+  }
+  .banner-stats {
+    gap: 6px;
+  }
+  .bstat {
+    font-size: 12px;
+    gap: 2.5px;
+    letter-spacing: 0;
+  }
+  .bstat .ui-ico-img {
+    width: 18px;
+    height: 18px;
+  }
+  .banner-controls {
+    gap: 4px;
+  }
+  .play-rail {
+    gap: 5px;
+  }
+  .play-rail--left {
+    left: 3px;
+  }
+  .play-rail--right {
+    right: 3px;
+  }
 }
 
 /* =========================================================

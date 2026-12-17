@@ -6,6 +6,7 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar } from '@capacitor/status-bar';
 import {
   AdMob,
+  AdmobConsentStatus,
   InterstitialAdPluginEvents,
   RewardAdPluginEvents,
 } from '@capacitor-community/admob';
@@ -47,11 +48,16 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
   private platformPaused = false;
   private platformAudioEnabled = true;
   private adMobReady = false;
+  private adMobInitializing = false;
+  private adListenersBound = false;
+  private privacyOptionsRequired = false;
+  private privacyOptionsBusy = false;
   private interstitialLoaded = false;
   private rewardedLoaded = false;
   private rewardedBusy = false;
   private billingInitialized = false;
   private billingBusy = false;
+  private billingListenerBound = false;
   private priceMap = new Map<string, string>();
   private splashActive = false;
   private studioSplash = new IkemotoStudioSplash();
@@ -60,6 +66,9 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
   private lastInterstitialAt = Date.now();
   private pauseListeners: Array<(paused: boolean) => void> = [];
   private audioListeners: Array<(enabled: boolean) => void> = [];
+  private transactionUpdatedListeners: Array<(productId: string, transactionId?: string) => void> = [];
+  private backButtonHandler: (() => boolean) | null = null;
+  private interstitialDismissResolve: (() => void) | null = null;
 
   constructor(config: PlatformKitConfig) {
     this.config = config;
@@ -173,6 +182,9 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
 
       if (this.isAndroid) {
         App.addListener('backButton', () => {
+          if (this.backButtonHandler && this.backButtonHandler()) {
+            return;
+          }
           void App.minimizeApp().catch(() => {});
         });
       }
@@ -181,9 +193,75 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     this.initialized = true;
   }
 
-  private async initAdMob(): Promise<void> {
+  isPrivacyOptionsRequired(): boolean {
+    return this.isNative && this.privacyOptionsRequired;
+  }
+
+  async showPrivacyOptionsForm(): Promise<boolean> {
+    if (!this.isNative || this.privacyOptionsBusy) return false;
+    this.privacyOptionsBusy = true;
+    this.setPausedAndAudio(true, false);
     try {
-      // Request iOS App Tracking Transparency authorization once the app is active and visible (iOS only)
+      await AdMob.showPrivacyOptionsForm();
+      const refreshed = await AdMob.requestConsentInfo().catch(() => null);
+      if (refreshed) {
+        this.privacyOptionsRequired =
+          String(refreshed.privacyOptionsRequirementStatus) === 'REQUIRED';
+        if (refreshed.canRequestAds && !this.adMobReady) {
+          void this.initAdMob();
+        }
+      }
+      this.telemetryClient?.track('ump_privacy_options_updated', {
+        privacy_options_required: this.privacyOptionsRequired,
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.privacyOptionsBusy = false;
+      this.setPausedAndAudio(false, true);
+    }
+  }
+
+  private async initAdMob(): Promise<void> {
+    if (this.adMobReady || this.adMobInitializing) return;
+    this.adMobInitializing = true;
+    try {
+      // 1. Google UMP consent flow (required for EEA, UK, and Switzerland before requesting ads)
+      let canRequestAds = true;
+      try {
+        let consentInfo = await AdMob.requestConsentInfo();
+        this.privacyOptionsRequired =
+          String(consentInfo.privacyOptionsRequirementStatus) === 'REQUIRED';
+
+        if (
+          consentInfo.isConsentFormAvailable &&
+          consentInfo.status === AdmobConsentStatus.REQUIRED
+        ) {
+          this.setPausedAndAudio(true, false);
+          try {
+            consentInfo = await AdMob.showConsentForm();
+          } finally {
+            this.setPausedAndAudio(false, true);
+          }
+          this.privacyOptionsRequired =
+            String(consentInfo.privacyOptionsRequirementStatus) === 'REQUIRED';
+        }
+
+        if (typeof consentInfo.canRequestAds === 'boolean') {
+          canRequestAds = consentInfo.canRequestAds;
+        }
+        this.telemetryClient?.track('ump_consent_resolved', {
+          status: consentInfo.status,
+          can_request_ads: canRequestAds,
+          privacy_options_required: this.privacyOptionsRequired,
+        });
+      } catch {
+        // Non-EEA / offline / transient UMP failure: continue gracefully
+        canRequestAds = true;
+      }
+
+      // 2. Request iOS App Tracking Transparency authorization once the app is active and visible (iOS only)
       if (!this.isAndroid) {
         const tracking = await AdMob.trackingAuthorizationStatus().catch(() => null);
         if (tracking && tracking.status === 'notDetermined') {
@@ -195,6 +273,11 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
         }
       }
 
+      if (!canRequestAds) {
+        this.adMobReady = false;
+        return;
+      }
+
       const adCfg = this.isAndroid ? this.config.androidAdMob : this.config.iosAdMob;
       await AdMob.initialize({
         testingDevices: adCfg?.testingDevices ?? [],
@@ -203,31 +286,36 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
 
       this.adMobReady = true;
 
-      AdMob.addListener(InterstitialAdPluginEvents.Loaded, () => {
-        this.interstitialLoaded = true;
-      });
-      AdMob.addListener(InterstitialAdPluginEvents.Showed, () => {
-        this.interstitialLoaded = false;
-        this.setPausedAndAudio(true, false);
-      });
-      AdMob.addListener(InterstitialAdPluginEvents.Dismissed, () => {
-        this.setPausedAndAudio(false, true);
-        void this.preloadInterstitial();
-      });
-      AdMob.addListener(InterstitialAdPluginEvents.FailedToLoad, () => {
-        this.interstitialLoaded = false;
-      });
-      AdMob.addListener(InterstitialAdPluginEvents.FailedToShow, () => {
-        this.setPausedAndAudio(false, true);
-        void this.preloadInterstitial();
-      });
+      if (!this.adListenersBound) {
+        this.adListenersBound = true;
+        AdMob.addListener(InterstitialAdPluginEvents.Loaded, () => {
+          this.interstitialLoaded = true;
+        });
+        AdMob.addListener(InterstitialAdPluginEvents.Showed, () => {
+          this.interstitialLoaded = false;
+          this.setPausedAndAudio(true, false);
+        });
+        AdMob.addListener(InterstitialAdPluginEvents.Dismissed, () => {
+          this.setPausedAndAudio(false, true);
+          this.resolveInterstitialWait();
+          void this.preloadInterstitial();
+        });
+        AdMob.addListener(InterstitialAdPluginEvents.FailedToLoad, () => {
+          this.interstitialLoaded = false;
+        });
+        AdMob.addListener(InterstitialAdPluginEvents.FailedToShow, () => {
+          this.setPausedAndAudio(false, true);
+          this.resolveInterstitialWait();
+          void this.preloadInterstitial();
+        });
 
-      AdMob.addListener(RewardAdPluginEvents.Loaded, () => {
-        this.rewardedLoaded = true;
-      });
-      AdMob.addListener(RewardAdPluginEvents.FailedToLoad, () => {
-        this.rewardedLoaded = false;
-      });
+        AdMob.addListener(RewardAdPluginEvents.Loaded, () => {
+          this.rewardedLoaded = true;
+        });
+        AdMob.addListener(RewardAdPluginEvents.FailedToLoad, () => {
+          this.rewardedLoaded = false;
+        });
+      }
 
       window.setTimeout(() => {
         void this.preloadRewarded();
@@ -237,6 +325,8 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
       }, 12000);
     } catch {
       this.adMobReady = false;
+    } finally {
+      this.adMobInitializing = false;
     }
   }
 
@@ -366,7 +456,21 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     );
   }
 
-  showInterstitial(placement = 'game_over'): void {
+  private resolveInterstitialWait(): void {
+    const fn = this.interstitialDismissResolve;
+    this.interstitialDismissResolve = null;
+    fn?.();
+  }
+
+  setBackButtonHandler(handler: () => boolean): void {
+    this.backButtonHandler = handler;
+  }
+
+  onTransactionUpdated(cb: (productId: string, transactionId?: string) => void): void {
+    this.transactionUpdatedListeners.push(cb);
+  }
+
+  async showInterstitial(placement = 'game_over'): Promise<void> {
     if (!this.isNative || !this.adMobReady || !navigator.onLine) return;
     const minDelayMs = (this.config.iosInterstitialMinDelaySec ?? 120) * 1000;
     const now = Date.now();
@@ -380,10 +484,27 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
 
     this.lastInterstitialAt = now;
     this.telemetryClient?.track('ad_interstitial_shown', { placement });
-    void AdMob.showInterstitial().catch(() => {
-      this.telemetryClient?.track('ad_interstitial_failed', { placement });
-      this.setPausedAndAudio(false, true);
-      void this.preloadInterstitial();
+
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        if (this.interstitialDismissResolve === finish) {
+          this.interstitialDismissResolve = null;
+        }
+        resolve();
+      };
+      this.interstitialDismissResolve = finish;
+      const timer = window.setTimeout(finish, 15000);
+
+      void AdMob.showInterstitial().catch(() => {
+        this.telemetryClient?.track('ad_interstitial_failed', { placement });
+        this.setPausedAndAudio(false, true);
+        void this.preloadInterstitial();
+        finish();
+      });
     });
   }
 
@@ -446,6 +567,15 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     }
   }
 
+  private isPurchasedState(purchaseState?: string): boolean {
+    return (
+      !this.isAndroid ||
+      !purchaseState ||
+      purchaseState === '1' ||
+      purchaseState === 'PURCHASED'
+    );
+  }
+
   private async initBilling(): Promise<void> {
     if (!this.isNative) return;
     if (this.billingInitialized && this.priceMap.size > 0) return;
@@ -455,6 +585,18 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     try {
       const { isBillingSupported } = await NativePurchases.isBillingSupported();
       if (!isBillingSupported) return;
+
+      if (!this.billingListenerBound && typeof NativePurchases.addListener === 'function') {
+        this.billingListenerBound = true;
+        void NativePurchases.addListener('transactionUpdated', (tx) => {
+          if (!tx?.productIdentifier || tx.verificationError) return;
+          if (!this.isPurchasedState(tx.purchaseState)) return;
+          for (const cb of this.transactionUpdatedListeners) {
+            cb(tx.productIdentifier, tx.transactionId);
+          }
+        }).catch(() => {});
+      }
+
       const res = await NativePurchases.getProducts({
         productIdentifiers: products.map((p) => p.id),
         productType: PURCHASE_TYPE.INAPP,
@@ -512,6 +654,17 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
             }
           : {}),
       });
+      if (this.isAndroid && tx?.purchaseState && !this.isPurchasedState(tx.purchaseState)) {
+        const pending = tx.purchaseState === '0' || tx.purchaseState === 'PENDING';
+        this.telemetryClient?.track(pending ? 'iap_purchase_pending' : 'iap_purchase_failed', {
+          product_id: product.id,
+        });
+        return {
+          success: false,
+          pending,
+          error: pending ? 'Purchase pending approval' : 'Purchase not completed',
+        };
+      }
       const ok = Boolean(tx?.transactionId);
       if (ok) {
         this.telemetryClient?.track('iap_purchase_success', { product_id: product.id });
@@ -527,12 +680,23 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
           : '';
       const msg = err instanceof Error ? err.message : String(err);
       const cancelled = code === 'USER_CANCELED' || /cancel/i.test(msg);
-      this.telemetryClient?.track(cancelled ? 'iap_purchase_cancelled' : 'iap_purchase_failed', {
-        product_id: product.id,
-      });
+      const pending = code === 'PURCHASE_PENDING' || /pending/i.test(msg);
+      const alreadyOwned = code === 'ITEM_ALREADY_OWNED' || /already.?owned/i.test(msg);
+      this.telemetryClient?.track(
+        cancelled
+          ? 'iap_purchase_cancelled'
+          : pending
+            ? 'iap_purchase_pending'
+            : alreadyOwned
+              ? 'iap_already_owned'
+              : 'iap_purchase_failed',
+        { product_id: product.id }
+      );
       return {
         success: false,
         cancelled,
+        pending,
+        alreadyOwned,
         error: msg,
       };
     } finally {
@@ -552,6 +716,7 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
       });
       const activeIds: string[] = [];
       for (const tx of purchases ?? []) {
+        if (!this.isPurchasedState(tx.purchaseState)) continue;
         const id = tx.productIdentifier;
         if (id && !activeIds.includes(id)) {
           activeIds.push(id);

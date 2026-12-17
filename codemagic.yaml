@@ -86,12 +86,13 @@ workflows:
         CAP_APP_ID: "com.ikesys.furtified"
         CAP_APP_NAME: "Furtified!"
         CAP_WEB_DIR: "dist-android"
-        ANDROID_VERSION_NAME: "2.0.0"
+        ANDROID_VERSION_NAME: "2.0.2"
+        ANDROID_VERSION_CODE: "12"
         ANDROID_ORIENTATION: "sensorPortrait"
         # Production Furtified! Android AdMob IDs
-        ADMOB_ANDROID_APP_ID: "ca-app-pub-1572166785119996~9256592114"
-        VITE_ADMOB_ANDROID_INTERSTITIAL_ID: "ca-app-pub-1572166785119996/5069935099"
-        VITE_ADMOB_ANDROID_REWARDED_ID: "ca-app-pub-1572166785119996/8817608415"
+        ADMOB_ANDROID_APP_ID: "ca-app-pub-1572166785119996~8936882127"
+        VITE_ADMOB_ANDROID_INTERSTITIAL_ID: "ca-app-pub-1572166785119996/7958931663"
+        VITE_ADMOB_ANDROID_REWARDED_ID: "ca-app-pub-1572166785119996/3169639412"
         # Shared Ikemoto Systems Supabase Telemetry (INSERT-only publishable key)
         VITE_TELEMETRY_SUPABASE_URL: "https://dkhdzkxcsgpilatdcmsi.supabase.co"
         VITE_TELEMETRY_SUPABASE_KEY: "sb_publishable_JtGb2EhI1xNSjpW-mHRmkg_D7QazRVa"

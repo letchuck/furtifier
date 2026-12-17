@@ -18,50 +18,50 @@
     "contactLastName": "Moro Martins de Sa",
     "contactPhone": "+818038277692",
     "contactEmail": "support@ikemotosystems.com",
-    "notes": "Hello App Review Team! Thank you for reviewing Furtified: Cat Defense v1.0.0.\n\n1. Gameplay & Accounts: Furtified! is a single-player cat-squad radial tower defense game. Launches straight into the Meadowlands Keep Hub in portrait mode with no login, account registration, or user-generated content. All progress saves locally on-device.\n2. Purpose & Audience: Designed for general casual audiences (Age 4+) who enjoy colorful cartoon tower defense, roguelite relic builds, and recruiting quirky armored cats.\n3. Controls: Tap PLAY to defend the central Cat Keep against approaching dog waves. Tap anywhere in the arena to plant the Rally Flag and direct your cat squad, tap left-side Keep upgrade icons or right-side Cat portrait icons using earned Fish Bones, trigger 3 active skills along the bottom (Catnip Frenzy, Yarn Barrage, Rally Roar), and pick 1 of 3 Relics every 3 waves.\n4. External Services: Uses Apple StoreKit 2 (@capgo/native-purchases) for 4 optional one-time in-app purchases (zero subscriptions), Google AdMob for opt-in rewarded video boosts and spaced interstitials (120s launch grace, first 3 runs completely ad-free, ATT requested after launch splash clears), and anonymous non-tracking gameplay/FPS telemetry (Supabase at dkhdzkxcsgpilatdcmsi.supabase.co, zero IDFA, not linked to user identity).\n5. Regional Variations: Identical gameplay and monetization across all regions.\n6. Original IP: All cartoon cat and dog artwork, hand-painted battlefields, UI icons, procedural SFX, acoustic music, and source code are 100% original work created by Ikemoto Systems with zero third-party franchises.\n7. In-App Purchases & Restore: Tap the top-left Tuna (+) button or the Shop icon on the Hub to view all 4 StoreKit 2 products with localized pricing (Meowarrior Starter Bundle $1.99 non-consumable, Remove Interstitial Ads $2.99 non-consumable, Pantry Tuna Crate $1.99 consumable, Royal Catnip Vault $4.99 consumable), plus Restore Purchases and Privacy Policy."
+    "notes": "Hello App Review Team! Thank you for reviewing Furtified: Cat Defense v1.0.0.\n\n1. Gameplay & Accounts: Furtified! is a single-player cat-squad radial tower defense game. Launches straight into the Meadowlands Keep Hub in portrait mode with no login, account registration, or user-generated content. All progress saves locally on-device.\n2. Purpose & Audience: Designed for general casual audiences (Age 4+) who enjoy colorful cartoon tower defense, roguelite relic builds, and recruiting quirky armored cats.\n3. Controls: Tap PLAY to defend the central Cat Keep against approaching dog waves. Tap anywhere in the arena to plant the Rally Flag and direct your cat squad, tap left-side Keep upgrade icons or right-side Cat portrait icons using earned Fish Bones, trigger 3 active skills along the bottom (Catnip Frenzy, Yarn Barrage, Rally Roar), and pick 1 of 3 Relics after Wave 3 and every boss wave (every 5 waves).\n4. External Services: Uses Apple StoreKit 2 (@capgo/native-purchases) for 4 optional one-time in-app purchases (zero subscriptions), Google AdMob for opt-in rewarded video boosts and spaced interstitials (120s launch grace, first 3 runs completely ad-free, ATT requested after launch splash clears), and anonymous non-tracking gameplay/FPS telemetry (Supabase at dkhdzkxcsgpilatdcmsi.supabase.co, zero IDFA, not linked to user identity).\n5. Regional Variations: Identical gameplay and monetization across all regions.\n6. Original IP: All cartoon cat and dog artwork, hand-painted battlefields, UI icons, procedural SFX, acoustic music, and source code are 100% original work created by Ikemoto Systems with zero third-party franchises.\n7. In-App Purchases & Restore: Tap the top-left Tuna (+) button or the Shop icon on the Hub to view all 4 StoreKit 2 products with localized pricing (Meowarrior Starter Bundle $1.99 non-consumable: 150 Tuna Cans + 400 Dog Tags + permanent +10% Loot Starter Crown, Remove Interstitial Ads $2.99 non-consumable: zero forced ads + 35 Bonus Tuna Cans, Pantry Tuna Crate $1.99 consumable: 120 Tuna Cans + 250 Dog Tags, Royal Catnip Vault $4.99 consumable: 400 Tuna Cans + 900 Dog Tags), plus Restore Purchases and Privacy Policy."
   },
   "localizations": {
     "en-US": {
       "name": "Furtified: Cat Defense",
       "subtitle": "Defend the Keep! Squad TD",
-      "promotionalText": "Command armored cats, plant your Rally Flag, draft wild Relics every 3 waves, and defend the Cat Keep across 4 hand-painted biomes!",
+      "promotionalText": "Command armored cats, plant your Rally Flag, draft wild Relics at Wave 3 & every boss wave, and defend the Cat Keep across 4 hand-painted biomes!",
       "keywords": "cat,tower defense,td,cats vs dogs,squad,idle,roguelite,strategy,wave,boss,offline,cute,castle,keep",
-      "description": "Hold the line for feline kind! In Furtified!, your cozy stone Cat Keep stands surrounded by mischievous canine invaders marching in from every direction. Recruit quirky armored Pawtectors, tap to rally them onto flankers, unleash Yarn Barrages, and draft wild Relics to build unstoppable combos!\n\nACTIVE ONE-THUMB CAT SQUAD DEFENSE\n- Tap to Rally: Plant your Rally Flag anywhere around the Keep to send your Pawtectors intercepting Sappers, Medics, Drummers, and Bosses.\n- Instant Side-Rail Upgrades: Power up Keep Damage, Fire Rate, Range, Health, and individual Cats on the fly without ever blocking the battlefield.\n- 3 Explosive Hero Skills: Trigger Catnip Frenzy zoomies, radial Yarn Barrages, and Rally Roar team heals.\n\nRECRUIT, EVOLVE & DRAFT WILD BUILDS\n- 11 Collectible Pawtectors: Unlock Common through Glorious cats including Zapper, Marmalade, Snowclaw, Pinky, Azure, Inky, Ichigo, Tangy, and Latte, each granting passive Global Star Auras and Squad Synergies.\n- 3 Keep Commanders: Switch between Smoky (Crossbow), Frostwhisker (Chilling Ice Wand), and Capt. Boomer (AoE Mortar).\n- Roguelite Relic Drafts: Pick 1 of 3 collectible Relics every 3 waves — Orbiting Yarn Saws, Chain Lightning, Pyro Yarn Explosions, Twin Volley, Auto-Laser Turret, and more.\n- 4 Hand-Painted Biomes & 14 Dog Breeds: Battle from Sunlit Meadowlands to Sunbaked Desert, Frostpeak Glade, and the Obsidian Dog Citadel, with dynamic day-to-night wave lighting, Daily Siege mutators, and offline Patrol Chest loot.\n- Optional one-time Shop packs with full Restore Purchases support — zero subscriptions!\n\nPrivacy Policy: https://www.ikemotosystems.com/privacy/"
+      "description": "Hold the line for feline kind! In Furtified!, your cozy stone Cat Keep stands surrounded by mischievous canine invaders marching in from every direction. Recruit quirky armored Pawtectors, tap to rally them onto flankers, unleash Yarn Barrages, and draft wild Relics to build unstoppable combos!\n\nACTIVE ONE-THUMB CAT SQUAD DEFENSE\n- Tap to Rally: Plant your Rally Flag anywhere around the Keep to send your Pawtectors intercepting Sappers, Medics, Drummers, and Bosses.\n- Instant Side-Rail Upgrades: Power up Keep Damage, Fire Rate, Range, Health, and individual Cats on the fly without ever blocking the battlefield.\n- 3 Explosive Hero Skills: Trigger Catnip Frenzy zoomies, radial Yarn Barrages, and Rally Roar team heals.\n\nRECRUIT, EVOLVE & DRAFT WILD BUILDS\n- 11 Collectible Pawtectors: Unlock Common through Glorious cats including Zapper, Marmalade, Snowclaw, Pinky, Azure, Inky, Ichigo, Tangy, and Latte, each granting passive Global Star Auras and Squad Synergies.\n- 3 Keep Commanders: Switch between Smoky (Crossbow), Frostwhisker (Chilling Ice Wand), and Capt. Boomer (AoE Mortar).\n- Roguelite Relic Drafts: Pick 1 of 3 collectible Relics at Wave 3 & every 5 waves (each boss wave) — Orbiting Yarn Saws, Chain Lightning, Pyro Yarn Explosions, Twin Volley, Auto-Laser Turret, and more.\n- 4 Hand-Painted Biomes & 14 Dog Breeds: Battle from Sunlit Meadowlands to Sunbaked Desert, Frostpeak Glade, and the Obsidian Dog Citadel, with dynamic day-to-night wave lighting, Daily Siege mutators, and offline Patrol Chest loot.\n- Optional one-time Shop packs with full Restore Purchases support — zero subscriptions!\n\nPrivacy Policy: https://www.ikemotosystems.com/privacy/"
     },
     "ja": {
       "name": "Furtified: ネコ防衛隊",
       "subtitle": "ネコ騎士団のタワーディフェンス",
-      "promotionalText": "武装ネコ騎士団を率いて砦を守れ！3ウェーブごとにレリックを選び、4つの手描きマップでイヌ軍団を迎え撃とう。",
+      "promotionalText": "武装ネコ騎士団を率いて砦を守れ！W3＆ボス撃破ごとにレリックを選び、4つの手描きマップでイヌ軍団を迎え撃とう。",
       "keywords": "猫,ねこ,タワーディフェンス,防衛,犬,ローグライク,戦略,オフライン,かわいい,放置,ボス,砦,騎士",
-      "description": "ネコの砦を守り抜け！『Furtified!』は四方から迫るイヌ軍団を武装ネコ騎士団で迎え撃つ、爽快な片手タワーディフェンスです。\n\n■ 片手で遊べるアクティブ防衛バトル\n・ラリーフラッグで即移動：画面をタップしてネコ部隊を敵の側面やボスへ突撃させよう。\n・画面端で即強化：戦場を遮らずに砦の攻撃力・連射・射程・HPやネコたちをリアルタイム強化。\n・3つの必殺スキル：マタタビ連射、毛糸玉一斉射撃、回復の咆哮でピンチを逆転！\n\n■ ネコ収集＆ローグライク強化\n・個性豊かな11匹のネコ騎士＋3人の司令官（スモーキー、フロストウィスカー、ブーマー船長）。\n・3ウェーブごとのレリック選択：回転毛糸ノコギリ、連鎖雷、爆発毛糸など爽快コンボを構築。\n・4つの手描きバイオーム＆14種のイヌ敵、デイリー防衛戦、放置パトロール報酬も搭載。\n・買い切りショップパック＆購入復元に対応（サブスクリプションなし）。\n\nプライバシーポリシー: https://www.ikemotosystems.com/privacy/"
+      "description": "ネコの砦を守り抜け！『Furtified!』は四方から迫るイヌ軍団を武装ネコ騎士団で迎え撃つ、爽快な片手タワーディフェンスです。\n\n■ 片手で遊べるアクティブ防衛バトル\n・ラリーフラッグで即移動：画面をタップしてネコ部隊を敵の側面やボスへ突撃させよう。\n・画面端で即強化：戦場を遮らずに砦の攻撃力・連射・射程・HPやネコたちをリアルタイム強化。\n・3つの必殺スキル：マタタビ連射、毛糸玉一斉射撃、回復の咆哮でピンチを逆転！\n\n■ ネコ収集＆ローグライク強化\n・個性豊かな11匹のネコ騎士＋3人の司令官（スモーキー、フロストウィスカー、ブーマー船長）。\n・ウェーブ3＆5ウェーブごと（ボス撃破ごと）のレリック選択：回転毛糸ノコギリ、連鎖雷、爆発毛糸など爽快コンボを構築。\n・4つの手描きバイオーム＆14種のイヌ敵、デイリー防衛戦、放置パトロール報酬も搭載。\n・買い切りショップパック＆購入復元に対応（サブスクリプションなし）。\n\nプライバシーポリシー: https://www.ikemotosystems.com/privacy/"
     },
     "ko": {
       "name": "Furtified: 고양이 성채 디펜스",
       "subtitle": "고양이 기사단 타워 디펜스",
-      "promotionalText": "무장 고양이 기사단을 지휘해 성채를 지키세요! 3웨이브마다 유물을 선택하고 4개 바이옴의 강아지 군단을 막아내세요.",
+      "promotionalText": "무장 고양이 기사단을 지휘해 성채를 지키세요! 3웨이브와 매 보스 웨이브마다 유물을 선택하고 4개 바이옴의 강아지 군단을 막아내세요.",
       "keywords": "고양이,타워디펜스,디펜스,강아지,로그라이크,전략,오프라인,귀여운,방치,보스,성채,기사단",
-      "description": "고양이 성채를 사수하라! Furtified!는 사방에서 몰려오는 강아지 침략군을 용감한 고양이 기사단과 함께 막아내는 한 손 타워 디펜스 게임입니다.\n\n■ 빠르고 직관적인 원터치 전술 디펜스\n- 랠리 깃발 지휘: 전장을 탭해 고양이 부대를 폭파병, 의무병, 보스에게 즉시 배치하세요.\n- 사이드 레일 즉시 강화: 전투 시야를 가리지 않고 성채 능력치와 고양이를 실시간 업그레이드.\n- 3가지 액티브 스킬: 캣닢 광란, 털실 일제사격, 집결의 포효로 전세를 뒤집으세요.\n\n■ 11마리 고양이 수집과 로그라이크 유물\n- 11종의 개성 넘치는 고양이와 3명의 사령관(스모키, 프로스트위스커, 캡틴 부머).\n- 3웨이브마다 3장의 유물 중 1장을 선택해 연쇄 번개, 회전 톱날, 폭발 털실 콤보를 완성하세요.\n- 4개의 핸드페인팅 바이옴, 14종의 강아지 적, 일일 공성전, 오프라인 순찰 보상 제공.\n- 일회성 상점 패키지 및 구매 복원 지원(구독 없음).\n\n개인정보처리방침: https://www.ikemotosystems.com/privacy/"
+      "description": "고양이 성채를 사수하라! Furtified!는 사방에서 몰려오는 강아지 침략군을 용감한 고양이 기사단과 함께 막아내는 한 손 타워 디펜스 게임입니다.\n\n■ 빠르고 직관적인 원터치 전술 디펜스\n- 랠리 깃발 지휘: 전장을 탭해 고양이 부대를 폭파병, 의무병, 보스에게 즉시 배치하세요.\n- 사이드 레일 즉시 강화: 전투 시야를 가리지 않고 성채 능력치와 고양이를 실시간 업그레이드.\n- 3가지 액티브 스킬: 캣닢 광란, 털실 일제사격, 집결의 포효로 전세를 뒤집으세요.\n\n■ 11마리 고양이 수집과 로그라이크 유물\n- 11종의 개성 넘치는 고양이와 3명의 사령관(스모키, 프로스트위스커, 캡틴 부머).\n- 3웨이브와 매 5웨이브(보스 웨이브)마다 3장의 유물 중 1장을 선택해 연쇄 번개, 회전 톱날, 폭발 털실 콤보를 완성하세요.\n- 4개의 핸드페인팅 바이옴, 14종의 강아지 적, 일일 공성전, 오프라인 순찰 보상 제공.\n- 일회성 상점 패키지 및 구매 복원 지원(구독 없음).\n\n개인정보처리방침: https://www.ikemotosystems.com/privacy/"
     },
     "zh-Hans": {
       "name": "Furtified：猫咪城堡塔防",
       "subtitle": "猫咪骑士团策略守城",
-      "promotionalText": "指挥武装猫咪骑士团守卫城堡！每3波抽取肉鸽遗物，横跨4大森系与雪原战区迎战汪星军团！",
+      "promotionalText": "指挥武装猫咪骑士团守卫城堡！第3波及每次首领波次抽取肉鸽遗物，横跨4大森系与雪原战区迎战汪星军团！",
       "keywords": "猫咪,塔防,守城,猫狗大战,肉鸽,策略,单机,可爱,放置,波次,首领,城堡",
-      "description": "守卫猫咪城堡！在《Furtified!》中，调皮的汪星军团从四面八方围攻你的石砌堡垒。招募个性十足的武装猫猫骑士，轻点插旗调兵遣将，释放毛线球齐射，搭配千变万化的肉鸽遗物打造无敌防线！\n\n■ 单手畅玩的爽快守城体验\n- 轻点集结：点击战场任意位置插下集结旗，派猫咪拦截爆破犬、治疗犬与巨型首领。\n- 侧边即时升级：不遮挡战场的双侧快捷图标，实时提升城堡火力、射速、射程与猫咪等级。\n- 三大主动技能：猫薄荷狂热、毛线球弹幕、集结怒吼助你逆转战局。\n\n■ 丰富养成与肉鸽遗物构筑\n- 11位可收集猫咪骑士 + 3位城堡指挥官，解锁全局星级光环与阵容羁绊。\n- 每3波三选一遗物：旋转毛线锯、连锁闪电、火焰爆裂、双发齐射、自动激光塔随心搭配。\n- 4大精美手绘战区、14种汪星敌人、每日挑战与离线巡逻宝箱。\n- 仅含一次性可选礼包并支持恢复购买，无任何订阅。\n\n隐私政策：https://www.ikemotosystems.com/privacy/"
+      "description": "守卫猫咪城堡！在《Furtified!》中，调皮的汪星军团从四面八方围攻你的石砌堡垒。招募个性十足的武装猫猫骑士，轻点插旗调兵遣将，释放毛线球齐射，搭配千变万化的肉鸽遗物打造无敌防线！\n\n■ 单手畅玩的爽快守城体验\n- 轻点集结：点击战场任意位置插下集结旗，派猫咪拦截爆破犬、治疗犬与巨型首领。\n- 侧边即时升级：不遮挡战场的双侧快捷图标，实时提升城堡火力、射速、射程与猫咪等级。\n- 三大主动技能：猫薄荷狂热、毛线球弹幕、集结怒吼助你逆转战局。\n\n■ 丰富养成与肉鸽遗物构筑\n- 11位可收集猫咪骑士 + 3位城堡指挥官，解锁全局星级光环与阵容羁绊。\n- 第3波及每5波（首领波次）三选一遗物：旋转毛线锯、连锁闪电、火焰爆裂、双发齐射、自动激光塔随心搭配。\n- 4大精美手绘战区、14种汪星敌人、每日挑战与离线巡逻宝箱。\n- 仅含一次性可选礼包并支持恢复购买，无任何订阅。\n\n隐私政策：https://www.ikemotosystems.com/privacy/"
     },
     "de-DE": {
       "name": "Furtified: Katzen-TD",
       "subtitle": "Katzen-Trupp Tower Defense",
-      "promotionalText": "Kommandiere gepanzerte Katzen, setze die Sammelflagge, wähle alle 3 Wellen Relikte und verteidige die Katzenburg in 4 Biomen!",
+      "promotionalText": "Kommandiere gepanzerte Katzen, setze die Sammelflagge, wähle in Welle 3 & nach jedem Boss Relikte und verteidige die Katzenburg in 4 Biomen!",
       "keywords": "katzen,tower defense,td,hunde,trupp,roguelite,strategie,offline,niedlich,burg,boss,wellen",
-      "description": "Verteidige die Katzenburg! In Furtified! stürmen freche Hunde-Invasoren aus allen Richtungen auf deine Festung zu. Rekrutiere mutige gepanzerte Pawtectors, lenke sie mit einem Tipp per Sammelflagge und kombiniere mächtige Relikte!\n\nAKTIVE EINHAND-TOWER-DEFENSE\n- Sammelflagge setzen: Tippe überall aufs Schlachtfeld, um deine Katzen gezielt gegen Bosse, Sanitäter und Spreng-Hunde zu schicken.\n- Sofort-Upgrades am Rand: Stärke Burg-Schaden, Feuerrate, Reichweite und einzelne Katzen ohne das Spielfeld zu verdecken.\n- 3 aktive Fähigkeiten: Katzenminze-Rausch, Wollknäuel-Salve und Heil-Gebrüll.\n\nSAMMELN, AUFSTUFEN & RELIKTE KOMBINIEREN\n- 11 einzigartige Katzen-Helden und 3 Burg-Kommandanten mit passiven Stern-Auren und Trupp-Synergien.\n- Alle 3 Wellen 1 von 3 Relikten wählen: Kreissägen-Garn, Kettenblitz, Doppel-Salve, Auto-Laser und mehr.\n- 4 handgemalte Biome, 14 Hunde-Gegner, Tägliche Belagerung und Offline-Patrouillenbeute.\n- Optionale Einmal-Pakete mit Käufe wiederherstellen — keine Abos!\n\nDatenschutz: https://www.ikemotosystems.com/privacy/"
+      "description": "Verteidige die Katzenburg! In Furtified! stürmen freche Hunde-Invasoren aus allen Richtungen auf deine Festung zu. Rekrutiere mutige gepanzerte Pawtectors, lenke sie mit einem Tipp per Sammelflagge und kombiniere mächtige Relikte!\n\nAKTIVE EINHAND-TOWER-DEFENSE\n- Sammelflagge setzen: Tippe überall aufs Schlachtfeld, um deine Katzen gezielt gegen Bosse, Sanitäter und Spreng-Hunde zu schicken.\n- Sofort-Upgrades am Rand: Stärke Burg-Schaden, Feuerrate, Reichweite und einzelne Katzen ohne das Spielfeld zu verdecken.\n- 3 aktive Fähigkeiten: Katzenminze-Rausch, Wollknäuel-Salve und Heil-Gebrüll.\n\nSAMMELN, AUFSTUFEN & RELIKTE KOMBINIEREN\n- 11 einzigartige Katzen-Helden und 3 Burg-Kommandanten mit passiven Stern-Auren und Trupp-Synergien.\n- In Welle 3 und alle 5 Wellen (jede Boss-Welle) 1 von 3 Relikten wählen: Kreissägen-Garn, Kettenblitz, Doppel-Salve, Auto-Laser und mehr.\n- 4 handgemalte Biome, 14 Hunde-Gegner, Tägliche Belagerung und Offline-Patrouillenbeute.\n- Optionale Einmal-Pakete mit Käufe wiederherstellen — keine Abos!\n\nDatenschutz: https://www.ikemotosystems.com/privacy/"
     },
     "es-ES": {
       "name": "Furtified: Defensa Gatuna",
       "subtitle": "Torre y Escuadron de Gatos",
-      "promotionalText": "Dirige gatos acorazados, planta tu Bandera de Reunion, elige Reliquias cada 3 oleadas y defiende el Bastion en 4 biomas.",
+      "promotionalText": "Dirige gatos acorazados, planta tu Bandera de Reunion, elige Reliquias en Oleada 3 y cada jefe, y defiende el Bastion en 4 biomas.",
       "keywords": "gatos,tower defense,defensa,perros,escuadron,roguelite,estrategia,offline,castillo,jefe,oleadas",
-      "description": "Defiende el Bastion Gatuno! En Furtified!, divertidos invasores caninos avanzan desde todas direcciones hacia tu fortaleza. Recluta valientes gatos acorazados, envialos con un toque donde mas los necesites y crea combos imparables de Reliquias.\n\nDEFENSA ACTIVA CON UNA MANO\n- Bandera de Reunion: Toca cualquier punto de la arena para interceptar zapadores, medicos, tamborileros y jefes.\n- Mejoras instantaneas laterales: Potencia dano, cadencia, alcance, salud y a cada gato sin tapar la accion.\n- 3 habilidades activas: Frenesi de Hierba Gatera, Rafaga de Ovillos y Rugido Curativo.\n\nRECLUTA, EVOLUCIONA Y COMBINA RELIQUIAS\n- 11 gatos coleccionables y 3 Comandantes con auras globales de estrellas y sinergias de escuadron.\n- Elige 1 de 3 Reliquias cada 3 oleadas: Sierras de Ovillo, Rayo en Cadena, Doble Disparo, Laser Automatico y mas.\n- 4 biomas pintados a mano, 14 tipos de perros enemigos, Asedio Diario y cofre de patrulla offline.\n- Paquetes opcionales de pago unico con Restaurar Compras — sin suscripciones.\n\nPolitica de privacidad: https://www.ikemotosystems.com/privacy/"
+      "description": "Defiende el Bastion Gatuno! En Furtified!, divertidos invasores caninos avanzan desde todas direcciones hacia tu fortaleza. Recluta valientes gatos acorazados, envialos con un toque donde mas los necesites y crea combos imparables de Reliquias.\n\nDEFENSA ACTIVA CON UNA MANO\n- Bandera de Reunion: Toca cualquier punto de la arena para interceptar zapadores, medicos, tamborileros y jefes.\n- Mejoras instantaneas laterales: Potencia dano, cadencia, alcance, salud y a cada gato sin tapar la accion.\n- 3 habilidades activas: Frenesi de Hierba Gatera, Rafaga de Ovillos y Rugido Curativo.\n\nRECLUTA, EVOLUCIONA Y COMBINA RELIQUIAS\n- 11 gatos coleccionables y 3 Comandantes con auras globales de estrellas y sinergias de escuadron.\n- Elige 1 de 3 Reliquias en Oleada 3 y cada 5 oleadas (cada oleada de jefe): Sierras de Ovillo, Rayo en Cadena, Doble Disparo, Laser Automatico y mas.\n- 4 biomas pintados a mano, 14 tipos de perros enemigos, Asedio Diario y cofre de patrulla offline.\n- Paquetes opcionales de pago unico con Restaurar Compras — sin suscripciones.\n\nPolitica de privacidad: https://www.ikemotosystems.com/privacy/"
     }
   },
   "inAppPurchases": [
@@ -70,32 +70,32 @@
       "referenceName": "Meowarrior Starter Bundle",
       "type": "NON_CONSUMABLE",
       "usdPrice": 1.99,
-      "reviewNote": "Tap the top-left Tuna (+) button or the Shop icon on the Hub to open the Shop and test Meowarrior Starter Bundle ($1.99 non-consumable). Grants 55 Tuna Cans and 150 Dog Tags one time and is restorable via Restore Purchases.",
+      "reviewNote": "Tap the top-left Tuna (+) button or the Shop icon on the Hub to open the Shop and test Meowarrior Starter Bundle ($1.99 non-consumable). Grants 150 Tuna Cans, 400 Dog Tags, and the permanent Starter Crown passive (+10% Dog Tags & Tuna Loot forever). The permanent +10% Starter Crown is restorable via Restore Purchases without double-granting the one-time currency.",
       "reviewScreenshot": "../ios-assets/screenshots/iap-review/01_starter_bundle.png",
       "localizations": {
         "en-US": {
           "name": "Meowarrior Starter Bundle",
-          "description": "One-time 4x value pack: 55 Tuna Cans and 150 Dog Tags."
+          "description": "150 Tuna Cans, 400 Dog Tags, and permanent +10% Loot Crown."
         },
         "ja": {
           "name": "ニャンコ騎士スターターパック",
-          "description": "初回限定の4倍お得パック: ツナ缶55個とドッグタグ150枚。"
+          "description": "ツナ缶150個、タグ400枚、永久報酬+10%の王冠付き。"
         },
         "ko": {
           "name": "냥기사 스타터 번들",
-          "description": "1회 한정 4배 가치 팩: 참치캔 55개와 군번줄 150개 지급."
+          "description": "참치캔 150개, 군번줄 400개, 영구 전리품 +10% 왕관 지급."
         },
         "zh-Hans": {
           "name": "猫骑士新手超值礼包",
-          "description": "限购一次4倍超值礼包：内含55个金枪鱼罐头与150枚狗牌。"
+          "description": "150个金枪鱼罐头、400枚狗牌与永久+10%掉落王冠。"
         },
         "de-DE": {
           "name": "Miaukrieger-Starterpaket",
-          "description": "Einmaliges 4x-Paket: 55 Thunfischdosen und 150 Marken."
+          "description": "150 Thunfischdosen, 400 Marken & dauerhafte +10% Beute-Krone."
         },
         "es-ES": {
           "name": "Pack Inicial Miauguerrero",
-          "description": "Pack unico 4x valor: 55 Latas de Atun y 150 Chapas."
+          "description": "150 Latas de Atun, 400 Chapas y Corona permanente +10% Botin."
         }
       }
     },
@@ -138,32 +138,32 @@
       "referenceName": "Pantry Tuna Crate",
       "type": "CONSUMABLE",
       "usdPrice": 1.99,
-      "reviewNote": "Tap the top-left Tuna (+) button or the Shop icon on the Hub to open the Shop and test Pantry Tuna Crate ($1.99 repeatable consumable). Grants 60 Tuna Cans and 120 Dog Tags.",
+      "reviewNote": "Tap the top-left Tuna (+) button or the Shop icon on the Hub to open the Shop and test Pantry Tuna Crate ($1.99 repeatable consumable). Grants 120 Tuna Cans and 250 Dog Tags.",
       "reviewScreenshot": "../ios-assets/screenshots/iap-review/03_tuna_pack_small.png",
       "localizations": {
         "en-US": {
           "name": "Pantry Tuna Crate",
-          "description": "60 Tuna Cans and 120 Dog Tags to recruit and upgrade."
+          "description": "120 Tuna Cans and 250 Dog Tags to recruit and upgrade."
         },
         "ja": {
           "name": "ツナ缶の木箱",
-          "description": "ツナ缶60個とドッグタグ120枚でネコを勧誘して強化しよう。"
+          "description": "ツナ缶120個とドッグタグ250枚でネコを勧誘して強化しよう。"
         },
         "ko": {
           "name": "참치캔 보급 상자",
-          "description": "참치캔 60개와 군번줄 120개로 고양이를 영입하고 강화하세요."
+          "description": "참치캔 120개와 군번줄 250개로 고양이를 영입하고 강화하세요."
         },
         "zh-Hans": {
           "name": "金枪鱼补给箱",
-          "description": "获得60个金枪鱼罐头与120枚狗牌，用于招募与升级猫咪。"
+          "description": "获得120个金枪鱼罐头与250枚狗牌，用于招募与升级猫咪。"
         },
         "de-DE": {
           "name": "Vorrats-Thunfischkiste",
-          "description": "60 Thunfischdosen und 120 Marken fuer neue Katzen."
+          "description": "120 Thunfischdosen und 250 Marken fuer neue Katzen."
         },
         "es-ES": {
           "name": "Caja de Atun de Despensa",
-          "description": "60 Latas de Atun y 120 Chapas para reclutar y mejorar."
+          "description": "120 Latas de Atun y 250 Chapas para reclutar y mejorar."
         }
       }
     },
@@ -172,32 +172,32 @@
       "referenceName": "Royal Catnip Vault",
       "type": "CONSUMABLE",
       "usdPrice": 4.99,
-      "reviewNote": "Tap the top-left Tuna (+) button or the Shop icon on the Hub to open the Shop and test Royal Catnip Vault ($4.99 repeatable consumable). Grants 180 Tuna Cans and 400 Dog Tags.",
+      "reviewNote": "Tap the top-left Tuna (+) button or the Shop icon on the Hub to open the Shop and test Royal Catnip Vault ($4.99 repeatable consumable). Grants 400 Tuna Cans and 900 Dog Tags.",
       "reviewScreenshot": "../ios-assets/screenshots/iap-review/04_tuna_pack_mega.png",
       "localizations": {
         "en-US": {
           "name": "Royal Catnip Vault",
-          "description": "180 Tuna Cans and 400 Dog Tags for elite Pawtectors."
+          "description": "400 Tuna Cans and 900 Dog Tags for elite Pawtectors."
         },
         "ja": {
           "name": "王室マタタビ金庫",
-          "description": "ツナ缶180個とドッグタグ400枚で精鋭ネコ部隊を強化。"
+          "description": "ツナ缶400個とドッグタグ900枚で精鋭ネコ部隊を強化。"
         },
         "ko": {
           "name": "왕실 캣닢 금고",
-          "description": "참치캔 180개와 군번줄 400개로 최정예 고양이 부대 육성."
+          "description": "참치캔 400개와 군번줄 900개로 최정예 고양이 부대 육성."
         },
         "zh-Hans": {
           "name": "皇家猫薄荷金库",
-          "description": "获得180个金枪鱼罐头与400枚狗牌，迅速培养精英猫队。"
+          "description": "获得400个金枪鱼罐头与900枚狗牌，迅速培养精英猫队。"
         },
         "de-DE": {
           "name": "Koeniglicher Katzen-Tresor",
-          "description": "180 Thunfischdosen und 400 Marken fuer Elite-Katzen."
+          "description": "400 Thunfischdosen und 900 Marken fuer Elite-Katzen."
         },
         "es-ES": {
           "name": "Boveda Real de Hierba Gatera",
-          "description": "180 Latas de Atun y 400 Chapas para gatos de elite."
+          "description": "400 Latas de Atun y 900 Chapas para gatos de elite."
         }
       }
     }

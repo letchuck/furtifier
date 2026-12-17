@@ -303,6 +303,10 @@ export interface SaveData {
   permUpgrades: PermUpgrades;
   adsRemoved: boolean;
   starterPackBought: boolean;
+  starterCrownOwned: boolean;
+  freeTunaAdDate: string;
+  freeTunaAdCount: number;
+  hasUsedRally: boolean;
   muted: boolean;
   musicMuted: boolean;
   sfxMuted: boolean;

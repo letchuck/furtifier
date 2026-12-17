@@ -8,6 +8,7 @@ export interface FurtifiedStoreProduct extends BillingProductInput {
   dogTagGrant?: number;
   removesAds?: boolean;
   isStarterBundle?: boolean;
+  grantsStarterCrown?: boolean;
   icon: 'starter' | 'noads' | 'tuna_small' | 'tuna_mega';
 }
 
@@ -25,11 +26,12 @@ export const FURTIFIED_STORE_PRODUCTS: readonly FurtifiedStoreProduct[] = [
     isConsumable: false,
     fallbackPrice: '$1.99',
     title: 'Meowarrior Starter Bundle',
-    subtitle: 'One-time 4× value: 55 Tuna Cans + 150 Dog Tags!',
+    subtitle: '150 Tuna + 400 Tags + Permanent +10% Loot Crown!',
     badge: '4× VALUE',
-    tunaGrant: 55,
-    dogTagGrant: 150,
+    tunaGrant: 150,
+    dogTagGrant: 400,
     isStarterBundle: true,
+    grantsStarterCrown: true,
     icon: 'starter',
   },
   {
@@ -48,9 +50,9 @@ export const FURTIFIED_STORE_PRODUCTS: readonly FurtifiedStoreProduct[] = [
     isConsumable: true,
     fallbackPrice: '$1.99',
     title: 'Pantry Tuna Crate',
-    subtitle: '60 Tuna Cans + 120 Dog Tags to recruit & upgrade.',
-    tunaGrant: 60,
-    dogTagGrant: 120,
+    subtitle: '120 Tuna Cans + 250 Dog Tags to recruit & upgrade.',
+    tunaGrant: 120,
+    dogTagGrant: 250,
     icon: 'tuna_small',
   },
   {
@@ -58,10 +60,10 @@ export const FURTIFIED_STORE_PRODUCTS: readonly FurtifiedStoreProduct[] = [
     isConsumable: true,
     fallbackPrice: '$4.99',
     title: 'Royal Catnip Vault',
-    subtitle: '180 Tuna Cans + 400 Dog Tags for elite Pawtectors.',
+    subtitle: '400 Tuna Cans + 900 Dog Tags for elite Pawtectors.',
     badge: 'POPULAR',
-    tunaGrant: 180,
-    dogTagGrant: 400,
+    tunaGrant: 400,
+    dogTagGrant: 900,
     icon: 'tuna_mega',
   },
 ] as const;

@@ -213,6 +213,10 @@ class FurtifiedAudio {
   private bgmWanted = false;
   private listenersBound = false;
   private lastPlayedAt: Partial<Record<SfxName, number>> = {};
+  private activeSfxVoices = 0;
+  private readonly MAX_SFX_VOICES = 18;
+  private modeFadeTimer: number | null = null;
+  private pendingMusicMode: MusicMode | null = null;
 
   private get effectiveMuted(): boolean {
     return this.userMuted || this.platformMuted || this.paused;
@@ -229,7 +233,10 @@ class FurtifiedAudio {
   public init(): void {
     if (this.listenersBound || typeof window === 'undefined') return;
     this.listenersBound = true;
-    const onGesture = () => this.unlock();
+    const onGesture = () => {
+      if (this.isAudioFullyRunning()) return;
+      this.unlock();
+    };
     window.addEventListener('touchstart', onGesture, { capture: true, passive: true });
     window.addEventListener('touchend', onGesture, { capture: true, passive: true });
     window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
@@ -286,7 +293,37 @@ class FurtifiedAudio {
   }
 
   public setMusicMode(mode: MusicMode): void {
-    if (this.musicMode === mode) return;
+    if (this.pendingMusicMode === mode) return;
+    if (this.pendingMusicMode === null && this.musicMode === mode) return;
+    const shouldFade =
+      Boolean(this.ctx && this.musicGain && this.effectiveMusicOn && this.ctx.state === 'running');
+    if (this.modeFadeTimer !== null) {
+      window.clearTimeout(this.modeFadeTimer);
+      this.modeFadeTimer = null;
+      this.pendingMusicMode = null;
+    }
+    if (shouldFade && this.ctx && this.musicGain) {
+      this.pendingMusicMode = mode;
+      const now = this.ctx.currentTime;
+      const g = this.musicGain.gain;
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(Math.max(0.001, g.value), now);
+      g.linearRampToValueAtTime(0.001, now + 0.175);
+      this.modeFadeTimer = window.setTimeout(() => {
+        this.modeFadeTimer = null;
+        this.pendingMusicMode = null;
+        this.musicMode = mode;
+        this.bgmStep = 0;
+        this.syncMobileBgmPlayback();
+        if (this.ctx && this.musicGain && this.effectiveMusicOn) {
+          const tNow = this.ctx.currentTime;
+          this.musicGain.gain.cancelScheduledValues(tNow);
+          this.musicGain.gain.setValueAtTime(0.001, tNow);
+          this.musicGain.gain.linearRampToValueAtTime(0.34, tNow + 0.175);
+        }
+      }, 175);
+      return;
+    }
     this.musicMode = mode;
     this.bgmStep = 0;
     this.syncMobileBgmPlayback();
@@ -440,8 +477,16 @@ class FurtifiedAudio {
     }
   }
 
+  private isAudioFullyRunning(): boolean {
+    if (!this.ctx || this.ctx.state !== 'running') return false;
+    if (this.bgmWanted && this.effectiveMusicOn && this.bgmSchedulerId === null) return false;
+    if (isIosTouchBrowser() && (!this.silentEl || this.silentEl.paused)) return false;
+    return true;
+  }
+
   public unlock(): void {
     if (this.effectiveMuted) return;
+    if (this.isAudioFullyRunning()) return;
     setWebKitAudioSessionPlayback();
     this.startSilentChannel();
     if (this.ctx && this.ctx.state === 'running') {
@@ -666,6 +711,18 @@ class FurtifiedAudio {
 
   // ---- Organic Synthesis Primitives ----
 
+  private acquireSfxVoice(dest: AudioNode): (() => void) | null {
+    if (dest !== this.sfxGain) return () => {};
+    if (this.activeSfxVoices >= this.MAX_SFX_VOICES) return null;
+    this.activeSfxVoices += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.activeSfxVoices = Math.max(0, this.activeSfxVoices - 1);
+    };
+  }
+
   private playWarmTone(
     freq: number,
     type: OscillatorType,
@@ -677,6 +734,8 @@ class FurtifiedAudio {
     cutoffHz = 3600
   ): void {
     if (!this.ctx) return;
+    const release = this.acquireSfxVoice(dest);
+    if (!release) return;
     const osc = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
     const g = this.ctx.createGain();
@@ -699,6 +758,7 @@ class FurtifiedAudio {
     g.connect(dest);
 
     osc.onended = () => {
+      release();
       osc.disconnect();
       filter.disconnect();
       g.disconnect();
@@ -716,6 +776,8 @@ class FurtifiedAudio {
     brightHz = 2600
   ): void {
     if (!this.ctx) return;
+    const release = this.acquireSfxVoice(dest);
+    if (!release) return;
     const osc1 = this.ctx.createOscillator();
     const osc2 = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
@@ -745,6 +807,7 @@ class FurtifiedAudio {
     g.connect(dest);
 
     osc1.onended = () => {
+      release();
       osc1.disconnect();
       osc2.disconnect();
       osc2Gain.disconnect();
@@ -759,6 +822,8 @@ class FurtifiedAudio {
 
   private playBrass(freq: number, vol: number, dur: number, at: number, dest: AudioNode): void {
     if (!this.ctx) return;
+    const release = this.acquireSfxVoice(dest);
+    if (!release) return;
     const osc1 = this.ctx.createOscillator();
     const osc2 = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
@@ -786,6 +851,7 @@ class FurtifiedAudio {
     g.connect(dest);
 
     osc1.onended = () => {
+      release();
       osc1.disconnect();
       osc2.disconnect();
       filter.disconnect();
@@ -811,6 +877,8 @@ class FurtifiedAudio {
     if (!this.ctx) return;
     const buf = kind === 'pink' ? this.pinkNoiseBuf : this.whiteNoiseBuf;
     if (!buf) return;
+    const release = this.acquireSfxVoice(dest);
+    if (!release) return;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
 
@@ -832,6 +900,7 @@ class FurtifiedAudio {
     g.connect(dest);
 
     src.onended = () => {
+      release();
       src.disconnect();
       filter.disconnect();
       g.disconnect();
@@ -864,6 +933,8 @@ class FurtifiedAudio {
     at: number
   ): void {
     if (!this.ctx || !this.sfxGain) return;
+    const release = this.acquireSfxVoice(this.sfxGain);
+    if (!release) return;
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(startHz, at);
@@ -897,6 +968,7 @@ class FurtifiedAudio {
     g.connect(this.sfxGain);
 
     osc.onended = () => {
+      release();
       osc.disconnect();
       f1.disconnect();
       f2.disconnect();
@@ -908,6 +980,8 @@ class FurtifiedAudio {
 
   private playBark(baseHz: number, vol: number, dur: number, at: number): void {
     if (!this.ctx || !this.sfxGain) return;
+    const release = this.acquireSfxVoice(this.sfxGain);
+    if (!release) return;
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(baseHz * 0.85, at);
@@ -930,6 +1004,7 @@ class FurtifiedAudio {
     g.connect(this.sfxGain);
 
     osc.onended = () => {
+      release();
       osc.disconnect();
       f.disconnect();
       g.disconnect();

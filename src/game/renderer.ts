@@ -60,6 +60,7 @@ export interface RenderDog {
   burrowed: boolean;
   focused: boolean;
   fuseProgress: number;
+  dead?: boolean;
 }
 
 export interface RenderFieldDrop {
@@ -216,6 +217,7 @@ export interface RenderSceneState {
   floatTexts: RenderFloatText[];
   loots: RenderLoot[];
   rally: RenderRally;
+  rallyHint?: { alpha: number; text: string; x: number; y: number };
   titleDemo: boolean;
   frenzyBoostActive: boolean;
 }
@@ -433,6 +435,7 @@ export class FurtifiedRenderer {
     this.drawTelegraphs(ctx, state.telegraphs);
     this.drawFieldDrops(ctx, state.fieldDrops, state.time);
     this.drawRallyBeacon(ctx, state);
+    this.drawRallyOnboardingHint(ctx, state);
     this.drawLaserDot(ctx, state.laser, state.time);
     this.drawKeepFoundation(ctx, biome, state);
     this.drawBatchedShadows(ctx, state);
@@ -445,6 +448,7 @@ export class FurtifiedRenderer {
     }
     for (let i = 0; i < state.dogs.length; i++) {
       const d = state.dogs[i];
+      if (d.dead) continue;
       this.sortScratch.push({ y: d.y, kind: 'dog', ref: d });
     }
     this.sortScratch.sort((a, b) => a.y - b.y);
@@ -1530,6 +1534,66 @@ export class FurtifiedRenderer {
     ctx.restore();
   }
 
+  private drawRallyOnboardingHint(ctx: CanvasRenderingContext2D, state: RenderSceneState): void {
+    const hint = state.rallyHint;
+    if (!hint || hint.alpha <= 0.01) return;
+
+    const pulse = (state.time * 1.45) % 1;
+    const bob = Math.sin(state.time * 5.5) * 3.5;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, hint.alpha));
+
+    // Expanding golden target ring
+    ctx.beginPath();
+    ctx.arc(hint.x, hint.y, 16 + pulse * 34, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(255, 224, 92, ${(1 - pulse) * 0.92})`;
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
+    // Inner pulsing ring
+    ctx.beginPath();
+    ctx.arc(hint.x, hint.y, 24 + Math.sin(state.time * 5) * 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 214, 64, 0.22)';
+    ctx.fill();
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = '#ffd740';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Center golden reticle dot
+    ctx.fillStyle = '#ffd740';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(hint.x, hint.y, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Clean 1-line localized pill banner above the ring
+    const labelY = hint.y - 38 + bob;
+    ctx.font = '800 13px Fredoka, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(hint.text).width;
+    const pw = tw + 22;
+    const ph = 24;
+
+    ctx.fillStyle = 'rgba(54, 30, 16, 0.86)';
+    ctx.strokeStyle = '#ffd740';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.roundRect(hint.x - pw * 0.5, labelY - ph * 0.5, pw, ph, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff8dc';
+    ctx.fillText(hint.text, hint.x, labelY + 0.5);
+
+    ctx.restore();
+  }
+
   private drawKeepFoundation(
     ctx: CanvasRenderingContext2D,
     biome: BiomeStyle,
@@ -1717,6 +1781,7 @@ export class FurtifiedRenderer {
 
     for (let i = 0; i < state.dogs.length; i++) {
       const d = state.dogs[i];
+      if (d.dead) continue;
       const rx = d.radius * 0.98;
       ctx.moveTo(d.x + rx, d.y + d.radius * 0.74);
       ctx.ellipse(d.x, d.y + d.radius * 0.74, rx, rx * 0.44, 0, 0, Math.PI * 2);

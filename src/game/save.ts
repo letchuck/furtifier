@@ -64,6 +64,10 @@ export function createDefaultSave(): SaveData {
     permUpgrades: createDefaultPermUpgrades(),
     adsRemoved: false,
     starterPackBought: false,
+    starterCrownOwned: false,
+    freeTunaAdDate: '',
+    freeTunaAdCount: 0,
+    hasUsedRally: false,
     muted: false,
     musicMuted: false,
     sfxMuted: false,
@@ -160,7 +164,7 @@ function mergeSave(raw: Partial<SaveData> | null): SaveData {
     : [];
 
   return {
-    version: 4,
+    version: 5,
     dogTags: Number.isFinite(raw.dogTags) ? Math.max(0, Math.floor(raw.dogTags!)) : def.dogTags,
     tunaCans: Number.isFinite(raw.tunaCans) ? Math.max(0, Math.floor(raw.tunaCans!)) : def.tunaCans,
     bestWave,
@@ -191,6 +195,15 @@ function mergeSave(raw: Partial<SaveData> | null): SaveData {
     },
     adsRemoved: Boolean(raw.adsRemoved),
     starterPackBought: Boolean(raw.starterPackBought),
+    starterCrownOwned: Boolean(raw.starterCrownOwned || raw.starterPackBought),
+    freeTunaAdDate: typeof raw.freeTunaAdDate === 'string' ? raw.freeTunaAdDate : '',
+    freeTunaAdCount: Number.isFinite(raw.freeTunaAdCount)
+      ? Math.max(0, Math.floor(raw.freeTunaAdCount!))
+      : 0,
+    hasUsedRally:
+      typeof raw.hasUsedRally === 'boolean'
+        ? raw.hasUsedRally
+        : Number.isFinite(raw.totalRuns) && Number(raw.totalRuns) > 0,
     muted: Boolean(raw.muted),
     musicMuted: Boolean(raw.musicMuted),
     sfxMuted: Boolean(raw.sfxMuted),

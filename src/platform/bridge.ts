@@ -7,7 +7,8 @@ import {
   PlatformAdapter,
 } from './kit';
 
-export const GAME_VERSION = '1.0.0';
+export const GAME_VERSION =
+  (import.meta.env.VITE_GAME_VERSION as string | undefined) || '1.0.0';
 
 const INTERSTITIAL_COOLDOWN_MS = 120_000;
 const POST_REWARDED_GRACE_MS = 90_000;
@@ -36,10 +37,10 @@ class FurtifiedPlatformBridge {
       androidAdMob: {
         interstitialAdId:
           import.meta.env.VITE_ADMOB_ANDROID_INTERSTITIAL_ID ||
-          'ca-app-pub-1572166785119996/5069935099',
+          'ca-app-pub-1572166785119996/7958931663',
         rewardedAdId:
           import.meta.env.VITE_ADMOB_ANDROID_REWARDED_ID ||
-          'ca-app-pub-1572166785119996/8817608415',
+          'ca-app-pub-1572166785119996/3169639412',
       },
       billingProducts: FURTIFIED_STORE_PRODUCTS.map((p) => ({
         id: p.id,
@@ -124,12 +125,12 @@ class FurtifiedPlatformBridge {
    * - Never within 120s of launch/previous interstitial or 90s of a rewarded ad
    * - Only every 3rd qualifying run
    */
-  maybeShowRunInterstitial(opts: {
+  async maybeShowRunInterstitial(opts: {
     adsRemoved: boolean;
     totalRuns: number;
     waveReached: number;
     watchedRewardedThisRun: boolean;
-  }): void {
+  }): Promise<void> {
     if (opts.adsRemoved) return;
     if (opts.totalRuns < 3) return;
     if (opts.waveReached < 2) return;
@@ -144,7 +145,7 @@ class FurtifiedPlatformBridge {
 
     this.qualifyingRunsSinceInterstitial = 0;
     this.lastInterstitialAt = now;
-    this.adapter.showInterstitial('run_end');
+    await this.adapter.showInterstitial('run_end');
   }
 
   async showRewarded(
@@ -179,8 +180,25 @@ class FurtifiedPlatformBridge {
     return this.adapter.restorePurchases();
   }
 
+  onTransactionUpdated(cb: (productId: string, transactionId?: string) => void): void {
+    this.adapter.onTransactionUpdated?.(cb);
+  }
+
+  setBackButtonHandler(handler: () => boolean): void {
+    this.adapter.setBackButtonHandler?.(handler);
+  }
+
   getPrivacyPolicyUrl(): string | null {
     return this.adapter.getPrivacyPolicyUrl ? this.adapter.getPrivacyPolicyUrl() : null;
+  }
+
+  isPrivacyOptionsRequired(): boolean {
+    return Boolean(this.adapter.isPrivacyOptionsRequired?.());
+  }
+
+  async showPrivacyOptionsForm(): Promise<boolean> {
+    if (!this.adapter.showPrivacyOptionsForm) return false;
+    return this.adapter.showPrivacyOptionsForm();
   }
 }
 
