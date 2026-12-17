@@ -1,0 +1,38 @@
+{
+  "name": "furtified",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Furtified! — Active Cat Squad Radial Tower Defense",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "build:ios": "tsc && vite build --mode ios",
+    "build:android": "tsc && vite build --mode android",
+    "ios:sync": "npm run build:ios && cap sync ios && node scripts/patch_ios_plist.mjs",
+    "android:sync": "node scripts/android_build.mjs sync",
+    "android:aab": "node scripts/android_build.mjs aab",
+    "android:apk": "node scripts/android_build.mjs apk",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@capacitor-community/admob": "^9.0.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/preferences": "^9.0.2",
+    "@capacitor/splash-screen": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2",
+    "@capgo/native-purchases": "^9.0.1",
+    "@fontsource/fredoka": "^5.2.8",
+    "@fontsource/titan-one": "^5.2.8"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.1.1",
+    "@capacitor/ios": "^9.1.1",
+    "@types/node": "^22.15.3",
+    "typescript": "^5.8.3",
+    "vite": "^6.4.6"
+  }
+}

@@ -1,0 +1,583 @@
+import { App } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+import { Preferences } from '@capacitor/preferences';
+import { SplashScreen } from '@capacitor/splash-screen';
+import { StatusBar } from '@capacitor/status-bar';
+import {
+  AdMob,
+  InterstitialAdPluginEvents,
+  RewardAdPluginEvents,
+} from '@capacitor-community/admob';
+import { NativePurchases, PURCHASE_TYPE } from '@capgo/native-purchases';
+import {
+  BillingProductInput,
+  BillingPurchaseResult,
+  DeviceType,
+  HapticStyle,
+  LifecycleMessage,
+  PlatformAdapter,
+  PlatformKitConfig,
+} from './types';
+import { IkemotoStudioSplash } from './studioSplash';
+import { SupabaseTelemetryClient } from './supabaseTelemetry';
+
+/**
+ * Battle-tested Capacitor 9 iOS Platform Adapter.
+ * - Persists saves cleanly to native iOS UserDefaults via @capacitor/preferences
+ * - Hides StatusBar, hides SplashScreen on gameReady(), and fires ATT + AdMob init ~450ms AFTER SplashScreen.hide()
+ * - Provides deferred native Taptic Engine haptics (@capacitor/haptics) off the animation frame
+ * - Integrates AdMob (Interstitial with 120s launch grace & cooldown, Rewarded granting ONLY on Rewarded event)
+ * - Automatically falls back safely when previewing the iOS build in a desktop browser
+ */
+
+const GOOGLE_TEST_IOS_INTERSTITIAL = 'ca-app-pub-3940256099942544/4411468910';
+const GOOGLE_TEST_IOS_REWARDED = 'ca-app-pub-3940256099942544/1712485313';
+const GOOGLE_TEST_ANDROID_INTERSTITIAL = 'ca-app-pub-3940256099942544/1033173712';
+const GOOGLE_TEST_ANDROID_REWARDED = 'ca-app-pub-3940256099942544/5224354917';
+
+export class IosCapacitorPlatformAdapter implements PlatformAdapter {
+  readonly target = 'ios' as const;
+
+  private config: PlatformKitConfig;
+  private initialized = false;
+  private readySent = false;
+  private isNative = false;
+  private isAndroid = false;
+  private platformPaused = false;
+  private platformAudioEnabled = true;
+  private adMobReady = false;
+  private interstitialLoaded = false;
+  private rewardedLoaded = false;
+  private rewardedBusy = false;
+  private billingInitialized = false;
+  private billingBusy = false;
+  private priceMap = new Map<string, string>();
+  private splashActive = false;
+  private studioSplash = new IkemotoStudioSplash();
+  private telemetryClient: SupabaseTelemetryClient | null = null;
+  // Full launch warmup grace window so players never see an interstitial right after opening the app
+  private lastInterstitialAt = Date.now();
+  private pauseListeners: Array<(paused: boolean) => void> = [];
+  private audioListeners: Array<(enabled: boolean) => void> = [];
+
+  constructor(config: PlatformKitConfig) {
+    this.config = config;
+  }
+
+  private get interstitialId(): string {
+    if (this.isAndroid) {
+      return (
+        this.config.androidAdMob?.interstitialAdId ||
+        import.meta.env.VITE_ADMOB_ANDROID_INTERSTITIAL_ID ||
+        GOOGLE_TEST_ANDROID_INTERSTITIAL
+      );
+    }
+    return (
+      this.config.iosAdMob?.interstitialAdId ||
+      import.meta.env.VITE_ADMOB_IOS_INTERSTITIAL_ID ||
+      GOOGLE_TEST_IOS_INTERSTITIAL
+    );
+  }
+
+  private get rewardedId(): string {
+    if (this.isAndroid) {
+      return (
+        this.config.androidAdMob?.rewardedAdId ||
+        import.meta.env.VITE_ADMOB_ANDROID_REWARDED_ID ||
+        GOOGLE_TEST_ANDROID_REWARDED
+      );
+    }
+    return (
+      this.config.iosAdMob?.rewardedAdId ||
+      import.meta.env.VITE_ADMOB_IOS_REWARDED_ID ||
+      GOOGLE_TEST_IOS_REWARDED
+    );
+  }
+
+  private get isTestingAds(): boolean {
+    const cfg = this.isAndroid ? this.config.androidAdMob : this.config.iosAdMob;
+    if (typeof cfg?.initializeForTesting === 'boolean') {
+      return cfg.initializeForTesting;
+    }
+    return (
+      this.interstitialId.startsWith('ca-app-pub-3940256099942544/') ||
+      this.rewardedId.startsWith('ca-app-pub-3940256099942544/')
+    );
+  }
+
+  private setPausedAndAudio(paused: boolean, audioEnabled: boolean): void {
+    if (this.platformPaused !== paused) {
+      this.platformPaused = paused;
+      for (const fn of this.pauseListeners) fn(this.platformPaused);
+    }
+    if (this.platformAudioEnabled !== audioEnabled) {
+      this.platformAudioEnabled = audioEnabled;
+      for (const fn of this.audioListeners) fn(this.platformAudioEnabled);
+    }
+  }
+
+  async init(): Promise<void> {
+    if (this.initialized) return;
+    this.isNative = Capacitor.isNativePlatform();
+    this.isAndroid = Capacitor.getPlatform() === 'android';
+
+    const telUrl =
+      this.config.iosTelemetry?.supabaseUrl || import.meta.env.VITE_TELEMETRY_SUPABASE_URL || '';
+    const telKey =
+      this.config.iosTelemetry?.supabasePublishableKey || import.meta.env.VITE_TELEMETRY_SUPABASE_KEY || '';
+    const telEnabled = this.isNative || import.meta.env.VITE_TELEMETRY_DEBUG_WEB === 'true';
+
+    this.telemetryClient = new SupabaseTelemetryClient({
+      url: telUrl,
+      publishableKey: telKey,
+      appId: this.config.appId || 'unbolt',
+      appVersion: this.config.gameVersion,
+      platform: this.isAndroid ? 'android' : 'ios',
+      enabled: telEnabled,
+      getDeviceType: () => this.getDeviceType(),
+      getLocale: () => this.getLanguage(),
+    });
+    void this.telemetryClient.init();
+
+    if (this.isNative) {
+      this.splashActive = true;
+      this.studioSplash.mountBackdrop();
+      // Hold game BGM & simulation until the Ikemoto Systems CRT logo splash finishes
+      this.setPausedAndAudio(true, false);
+
+      try {
+        await StatusBar.hide();
+      } catch {
+        // ignore if unsupported on device
+      }
+
+      // Hand off from native LaunchScreen to our matching CRT overlay immediately so
+      // the logo reveal + signature chime overlap with Three.js / asset boot underneath.
+      requestAnimationFrame(() => {
+        void SplashScreen.hide({ fadeOutDuration: 80 })
+          .catch(() => {})
+          .finally(() => {
+            this.studioSplash.startReveal();
+          });
+      });
+
+      App.addListener('appStateChange', ({ isActive }) => {
+        this.telemetryClient?.handleAppStateChange(isActive);
+        if (this.splashActive) return;
+        this.setPausedAndAudio(!isActive, isActive);
+      });
+
+      if (this.isAndroid) {
+        App.addListener('backButton', () => {
+          void App.minimizeApp().catch(() => {});
+        });
+      }
+    }
+
+    this.initialized = true;
+  }
+
+  private async initAdMob(): Promise<void> {
+    try {
+      // Request iOS App Tracking Transparency authorization once the app is active and visible (iOS only)
+      if (!this.isAndroid) {
+        const tracking = await AdMob.trackingAuthorizationStatus().catch(() => null);
+        if (tracking && tracking.status === 'notDetermined') {
+          await AdMob.requestTrackingAuthorization().catch(() => {});
+        }
+      }
+
+      const adCfg = this.isAndroid ? this.config.androidAdMob : this.config.iosAdMob;
+      await AdMob.initialize({
+        testingDevices: adCfg?.testingDevices ?? [],
+        initializeForTesting: this.isTestingAds,
+      });
+
+      this.adMobReady = true;
+
+      AdMob.addListener(InterstitialAdPluginEvents.Loaded, () => {
+        this.interstitialLoaded = true;
+      });
+      AdMob.addListener(InterstitialAdPluginEvents.Showed, () => {
+        this.interstitialLoaded = false;
+        this.setPausedAndAudio(true, false);
+      });
+      AdMob.addListener(InterstitialAdPluginEvents.Dismissed, () => {
+        this.setPausedAndAudio(false, true);
+        void this.preloadInterstitial();
+      });
+      AdMob.addListener(InterstitialAdPluginEvents.FailedToLoad, () => {
+        this.interstitialLoaded = false;
+      });
+      AdMob.addListener(InterstitialAdPluginEvents.FailedToShow, () => {
+        this.setPausedAndAudio(false, true);
+        void this.preloadInterstitial();
+      });
+
+      AdMob.addListener(RewardAdPluginEvents.Loaded, () => {
+        this.rewardedLoaded = true;
+      });
+      AdMob.addListener(RewardAdPluginEvents.FailedToLoad, () => {
+        this.rewardedLoaded = false;
+      });
+
+      window.setTimeout(() => {
+        void this.preloadRewarded();
+      }, 2500);
+      window.setTimeout(() => {
+        void this.preloadInterstitial();
+      }, 12000);
+    } catch {
+      this.adMobReady = false;
+    }
+  }
+
+  private async preloadInterstitial(): Promise<void> {
+    if (!this.adMobReady || !navigator.onLine) return;
+    try {
+      await AdMob.prepareInterstitial({
+        adId: this.interstitialId,
+        isTesting: this.isTestingAds,
+      });
+      this.interstitialLoaded = true;
+    } catch {
+      this.interstitialLoaded = false;
+    }
+  }
+
+  private async preloadRewarded(): Promise<void> {
+    if (!this.adMobReady || !navigator.onLine) return;
+    try {
+      await AdMob.prepareRewardVideoAd({
+        adId: this.rewardedId,
+        isTesting: this.isTestingAds,
+      });
+      this.rewardedLoaded = true;
+    } catch {
+      this.rewardedLoaded = false;
+    }
+  }
+
+  getLanguage(): string {
+    const navLang = navigator.language || 'en';
+    return navLang.trim().toLowerCase() || 'en';
+  }
+
+  getDeviceType(): DeviceType {
+    const isIpad =
+      /iPad/i.test(navigator.userAgent) ||
+      (navigator.maxTouchPoints > 1 && Math.min(window.innerWidth, window.innerHeight) >= 740);
+    return isIpad ? 'tablet' : 'mobile';
+  }
+
+  isTouchDevice(): boolean {
+    return true;
+  }
+
+  isPlatformAudioEnabled(): boolean {
+    return this.platformAudioEnabled;
+  }
+
+  isPlatformPaused(): boolean {
+    return this.platformPaused;
+  }
+
+  isRewardedSupported(): boolean {
+    if (!this.isNative) return true;
+    return this.adMobReady && navigator.onLine;
+  }
+
+  isInterstitialSupported(): boolean {
+    if (!this.isNative) return false;
+    return this.adMobReady && navigator.onLine;
+  }
+
+  onPauseStateChange(cb: (paused: boolean) => void): void {
+    this.pauseListeners.push(cb);
+  }
+
+  onAudioStateChange(cb: (enabled: boolean) => void): void {
+    this.audioListeners.push(cb);
+  }
+
+  setLoadingProgress(_percent: number): void {
+    // Native iOS SplashScreen covers initial load until gameReady()
+  }
+
+  gameReady(): void {
+    if (this.readySent) return;
+    this.readySent = true;
+    this.telemetryClient?.track('game_ready');
+    if (this.isNative) {
+      void this.studioSplash.markGameReady().finally(() => {
+        this.splashActive = false;
+        this.setPausedAndAudio(false, true);
+        // Delay ATT + AdMob + StoreKit/Play Billing init until after the studio splash clears & first game screen is active
+        window.setTimeout(() => {
+          void this.initAdMob();
+          void this.initBilling();
+        }, 350);
+        // Stagger initial telemetry upload so it never competes with boot or AdMob init
+        this.telemetryClient?.scheduleInitialFlush(3000);
+      });
+    } else {
+      this.telemetryClient?.scheduleInitialFlush(1500);
+    }
+  }
+
+  sendLifecycle(_msg: LifecycleMessage, _params?: Record<string, string>): void {
+    // Lifecycle milestones are already sent as structured events via sendAnalytics()
+  }
+
+  sendAnalytics(eventName: string, data?: Record<string, string | number | boolean>): void {
+    this.telemetryClient?.track(eventName, data);
+  }
+
+  async storageGet(keys: string[]): Promise<Array<string | null>> {
+    return Promise.all(
+      keys.map(async (key) => {
+        try {
+          const { value } = await Preferences.get({ key });
+          return value ?? null;
+        } catch {
+          return null;
+        }
+      })
+    );
+  }
+
+  async storageSet(keys: string[], values: string[]): Promise<void> {
+    await Promise.all(
+      keys.map(async (key, i) => {
+        try {
+          await Preferences.set({ key, value: values[i] ?? '' });
+        } catch {
+          // ignore
+        }
+      })
+    );
+  }
+
+  showInterstitial(placement = 'game_over'): void {
+    if (!this.isNative || !this.adMobReady || !navigator.onLine) return;
+    const minDelayMs = (this.config.iosInterstitialMinDelaySec ?? 120) * 1000;
+    const now = Date.now();
+    if (now - this.lastInterstitialAt < minDelayMs) return;
+
+    if (!this.interstitialLoaded) {
+      this.telemetryClient?.track('ad_interstitial_not_ready', { placement });
+      void this.preloadInterstitial();
+      return;
+    }
+
+    this.lastInterstitialAt = now;
+    this.telemetryClient?.track('ad_interstitial_shown', { placement });
+    void AdMob.showInterstitial().catch(() => {
+      this.telemetryClient?.track('ad_interstitial_failed', { placement });
+      this.setPausedAndAudio(false, true);
+      void this.preloadInterstitial();
+    });
+  }
+
+  async showRewarded(placement = 'bonus_coins'): Promise<boolean> {
+    if (this.rewardedBusy) return false;
+    if (!this.isNative) {
+      return true;
+    }
+    if (!this.adMobReady || !navigator.onLine) return false;
+
+    this.rewardedBusy = true;
+    try {
+      if (!this.rewardedLoaded) {
+        await this.preloadRewarded();
+      }
+      if (!this.rewardedLoaded) {
+        this.telemetryClient?.track('ad_rewarded_failed', { placement, reason: 'not_loaded' });
+        return false;
+      }
+
+      this.rewardedLoaded = false;
+      this.setPausedAndAudio(true, false);
+      this.telemetryClient?.track('ad_rewarded_started', { placement });
+
+      return await new Promise<boolean>((resolve) => {
+        let rewarded = false;
+        let settled = false;
+        const handles: Array<{ remove: () => Promise<void> }> = [];
+
+        const finish = (ok: boolean, outcome: 'completed' | 'dismissed' | 'failed') => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          for (const h of handles) void h.remove().catch(() => {});
+          this.setPausedAndAudio(false, true);
+          void this.preloadRewarded();
+          this.telemetryClient?.track(`ad_rewarded_${outcome}`, { placement });
+          resolve(ok);
+        };
+
+        const timer = window.setTimeout(() => finish(rewarded, rewarded ? 'completed' : 'failed'), 45000);
+
+        void Promise.all([
+          AdMob.addListener(RewardAdPluginEvents.Rewarded, () => {
+            rewarded = true;
+          }),
+          AdMob.addListener(RewardAdPluginEvents.Dismissed, () => {
+            finish(rewarded, rewarded ? 'completed' : 'dismissed');
+          }),
+          AdMob.addListener(RewardAdPluginEvents.FailedToShow, () => {
+            finish(false, 'failed');
+          }),
+        ]).then((listeners) => {
+          handles.push(...listeners);
+          void AdMob.showRewardVideoAd().catch(() => finish(false, 'failed'));
+        });
+      });
+    } finally {
+      this.rewardedBusy = false;
+    }
+  }
+
+  private async initBilling(): Promise<void> {
+    if (!this.isNative) return;
+    if (this.billingInitialized && this.priceMap.size > 0) return;
+    const products = this.config.billingProducts ?? [];
+    if (products.length === 0) return;
+
+    try {
+      const { isBillingSupported } = await NativePurchases.isBillingSupported();
+      if (!isBillingSupported) return;
+      const res = await NativePurchases.getProducts({
+        productIdentifiers: products.map((p) => p.id),
+        productType: PURCHASE_TYPE.INAPP,
+      });
+      for (const item of res.products ?? []) {
+        if (item.identifier && item.priceString) {
+          this.priceMap.set(item.identifier, item.priceString);
+        }
+      }
+      if (this.priceMap.size > 0) {
+        this.billingInitialized = true;
+      }
+    } catch {
+      // Fall back to configured fallbackPrice strings cleanly and retry if user reconnects
+    }
+  }
+
+  isBillingSupported(): boolean {
+    return true;
+  }
+
+  getPrivacyPolicyUrl(): string {
+    return 'https://www.ikemotosystems.com/privacy/';
+  }
+
+  getLocalizedPrice(productId: string, fallbackPrice: string): string {
+    return this.priceMap.get(productId) ?? fallbackPrice;
+  }
+
+  async purchaseProduct(product: BillingProductInput): Promise<BillingPurchaseResult> {
+    if (this.billingBusy) {
+      return { success: false, error: 'Purchase already in progress' };
+    }
+    if (!this.isNative) {
+      return {
+        success: true,
+        transactionId: `web_sandbox_${Date.now()}`,
+      };
+    }
+
+    this.billingBusy = true;
+    this.setPausedAndAudio(true, false);
+    try {
+      if (!this.billingInitialized) {
+        await this.initBilling();
+      }
+      const tx = await NativePurchases.purchaseProduct({
+        productIdentifier: product.id,
+        productType: PURCHASE_TYPE.INAPP,
+        quantity: 1,
+        ...(this.isAndroid
+          ? {
+              isConsumable: product.isConsumable,
+              autoAcknowledgePurchases: true,
+            }
+          : {}),
+      });
+      const ok = Boolean(tx?.transactionId);
+      if (ok) {
+        this.telemetryClient?.track('iap_purchase_success', { product_id: product.id });
+      }
+      return {
+        success: ok,
+        transactionId: tx?.transactionId,
+      };
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+      const msg = err instanceof Error ? err.message : String(err);
+      const cancelled = code === 'USER_CANCELED' || /cancel/i.test(msg);
+      this.telemetryClient?.track(cancelled ? 'iap_purchase_cancelled' : 'iap_purchase_failed', {
+        product_id: product.id,
+      });
+      return {
+        success: false,
+        cancelled,
+        error: msg,
+      };
+    } finally {
+      this.billingBusy = false;
+      this.setPausedAndAudio(false, true);
+    }
+  }
+
+  async restorePurchases(): Promise<string[]> {
+    if (!this.isNative) return [];
+    this.setPausedAndAudio(true, false);
+    try {
+      await NativePurchases.restorePurchases();
+      const { purchases } = await NativePurchases.getPurchases({
+        productType: PURCHASE_TYPE.INAPP,
+        onlyCurrentEntitlements: true,
+      });
+      const activeIds: string[] = [];
+      for (const tx of purchases ?? []) {
+        const id = tx.productIdentifier;
+        if (id && !activeIds.includes(id)) {
+          activeIds.push(id);
+        }
+      }
+      this.telemetryClient?.track('iap_restore', { restored_count: activeIds.length });
+      return activeIds;
+    } catch {
+      return [];
+    } finally {
+      this.setPausedAndAudio(false, true);
+    }
+  }
+
+  haptic(style: HapticStyle): void {
+    if (!this.isNative) return;
+    // Defer off the active animation frame so UIImpactFeedbackGenerator never stalls WebGL rendering
+    window.setTimeout(() => {
+      try {
+        if (style === 'success') {
+          void Haptics.notification({ type: NotificationType.Success });
+        } else if (style === 'warning') {
+          void Haptics.notification({ type: NotificationType.Warning });
+        } else if (style === 'heavy') {
+          void Haptics.impact({ style: ImpactStyle.Heavy });
+        } else if (style === 'medium') {
+          void Haptics.impact({ style: ImpactStyle.Medium });
+        } else {
+          void Haptics.impact({ style: ImpactStyle.Light });
+        }
+      } catch {
+        // ignore
+      }
+    }, 0);
+  }
+}

@@ -1,0 +1,119 @@
+# No-Mac Cloud iOS & Android Build Pipeline (Codemagic) for Furtified!
+# Uses existing Ikesys Codemagic App Store Connect integration ("app_store_connect")
+# and reusable iOS Distribution Certificate + Android upload keystore.
+
+workflows:
+  ios-testflight:
+    name: iOS App Store / TestFlight Build
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: app_store_connect
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.ikesys.furtifie
+      vars:
+        CAP_APP_ID: "com.ikesys.furtifie"
+        CAP_APP_NAME: "Furtified!"
+        IOS_MARKETING_VERSION: "1.0.0"
+        IOS_LOCK_PORTRAIT: "true"
+        # Production Furtified! iOS AdMob IDs
+        ADMOB_IOS_APP_ID: "ca-app-pub-1572166785119996~5791844030"
+        VITE_ADMOB_IOS_INTERSTITIAL_ID: "ca-app-pub-1572166785119996/3331321320"
+        VITE_ADMOB_IOS_REWARDED_ID: "ca-app-pub-1572166785119996/4698254219"
+        # Shared Ikemoto Systems Supabase Telemetry (INSERT-only publishable key)
+        VITE_TELEMETRY_SUPABASE_URL: "https://dkhdzkxcsgpilatdcmsi.supabase.co"
+        VITE_TELEMETRY_SUPABASE_KEY: "sb_publishable_JtGb2EhI1xNSjpW-mHRmkg_D7QazRVa"
+        XCODE_PROJECT: "ios/App/App.xcodeproj"
+        XCODE_WORKSPACE: "ios/App/App.xcworkspace"
+        XCODE_SCHEME: "App"
+      node: 24
+      xcode: latest
+    scripts:
+      - name: Install dependencies
+        script: npm ci
+      - name: Build iOS web bundle (dist-ios)
+        script: npm run build:ios
+      - name: Sync Capacitor iOS project & patch Info.plist + AppIcon
+        script: |
+          set -e
+          if [ ! -d "ios" ]; then
+            ./node_modules/.bin/cap add ios
+          fi
+          ./node_modules/.bin/cap sync ios
+          node scripts/patch_ios_plist.mjs
+      - name: Install CocoaPods (if Podfile exists; skipped for Capacitor 9 SPM)
+        script: |
+          if [ -f "ios/App/Podfile" ]; then
+            cd ios/App && pod install
+          fi
+      - name: Set iOS bundle version & apply automatic code signing
+        script: |
+          cd ios/App
+          agvtool new-version -all $PROJECT_BUILD_NUMBER
+          xcode-project use-profiles
+      - name: Build signed IPA
+        script: |
+          set -e
+          if [ -d "$CM_BUILD_DIR/$XCODE_WORKSPACE" ]; then
+            xcode-project build-ipa \
+              --workspace "$CM_BUILD_DIR/$XCODE_WORKSPACE" \
+              --scheme "$XCODE_SCHEME"
+          else
+            xcodebuild -project "$CM_BUILD_DIR/$XCODE_PROJECT" -scheme "$XCODE_SCHEME" -resolvePackageDependencies
+            xcode-project build-ipa \
+              --project "$CM_BUILD_DIR/$XCODE_PROJECT" \
+              --scheme "$XCODE_SCHEME"
+          fi
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        submit_to_app_store: false
+
+  android-play:
+    name: Android Google Play App Bundle (.aab)
+    max_build_duration: 30
+    instance_type: linux_x2
+    environment:
+      android_signing:
+        - ikemoto_android_keystore
+      vars:
+        CAP_APP_ID: "com.ikesys.furtified"
+        CAP_APP_NAME: "Furtified!"
+        CAP_WEB_DIR: "dist-android"
+        ANDROID_VERSION_NAME: "2.0.0"
+        ANDROID_ORIENTATION: "sensorPortrait"
+        # Production Furtified! Android AdMob IDs
+        ADMOB_ANDROID_APP_ID: "ca-app-pub-1572166785119996~9256592114"
+        VITE_ADMOB_ANDROID_INTERSTITIAL_ID: "ca-app-pub-1572166785119996/5069935099"
+        VITE_ADMOB_ANDROID_REWARDED_ID: "ca-app-pub-1572166785119996/8817608415"
+        # Shared Ikemoto Systems Supabase Telemetry (INSERT-only publishable key)
+        VITE_TELEMETRY_SUPABASE_URL: "https://dkhdzkxcsgpilatdcmsi.supabase.co"
+        VITE_TELEMETRY_SUPABASE_KEY: "sb_publishable_JtGb2EhI1xNSjpW-mHRmkg_D7QazRVa"
+      node: 24
+      java: 21
+    scripts:
+      - name: Install dependencies
+        script: npm ci
+      - name: Build Android web bundle (dist-android)
+        script: npm run build:android
+      - name: Sync Capacitor Android project & patch Manifest + Gradle
+        script: |
+          set -e
+          if [ ! -d "android" ]; then
+            ./node_modules/.bin/cap add android
+          fi
+          ./node_modules/.bin/cap sync android
+          node scripts/patch_android.mjs
+      - name: Build signed Release AAB
+        script: |
+          set -e
+          cd android
+          ./gradlew bundleRelease
+    artifacts:
+      - android/app/build/outputs/bundle/release/*.aab

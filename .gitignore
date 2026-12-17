@@ -1,0 +1,40 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-ios/
+dist-android/
+android/
+*.zip
+*.log
+
+# Local secrets / signing keys / environment overrides
+.env
+.env.local
+.env.ios
+.env.android
+*.p8
+*.p12
+*.mobileprovision
+*.keystore
+*.jks
+keystore.properties
+android/keystore.properties
+
+# Generated iOS web copy & Xcode build artifacts (rebuilt by cap sync ios in CI)
+ios/App/App/public/
+ios/App/build/
+ios/DerivedData/
+ios/App/App.xcworkspace/xcuserdata/
+ios/App/App.xcodeproj/xcuserdata/
+
+# Large marketing media / raw renders (keep ios-assets/AppIcon-1024.png, Splash-2732.png & android-assets/res/)
+video/
+ios-assets/screenshots/
+ios-assets/marketing/
+ios-assets/previews/
+android-assets/play-store/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+__pycache__/
