@@ -243,6 +243,14 @@ class FurtifiedAudio {
         this.unlock();
       }
     });
+
+    const onFocusResume = () => {
+      if (!this.effectiveMuted) {
+        this.unlock();
+      }
+    };
+    window.addEventListener('focus', onFocusResume);
+    window.addEventListener('pageshow', onFocusResume);
   }
 
   public setUserMuted(muted: boolean): void {
@@ -313,10 +321,24 @@ class FurtifiedAudio {
     if (this.effectiveMuted) {
       this.pauseSilentChannel();
       this.stopBgmLoop();
-    } else if (this.bgmWanted && this.effectiveMusicOn && this.ctx && this.ctx.state === 'running') {
-      this.startBgmLoop();
-    } else if (!this.effectiveMusicOn) {
-      this.stopBgmLoop();
+    } else {
+      // Automatically create/resume AudioContext + iOS silent Playback channel once splash,
+      // ATT dialog, AdMob ad, or background pause clears (Capacitor sets mediaTypesRequiringUserActionForPlayback = []).
+      if (!this.ctx || (this.ctx.state as string) !== 'running') {
+        this.unlock();
+        window.setTimeout(() => {
+          if (!this.effectiveMuted && (!this.ctx || (this.ctx.state as string) !== 'running')) {
+            this.unlock();
+          }
+        }, 140);
+      } else {
+        this.startSilentChannel();
+      }
+      if (this.bgmWanted && this.effectiveMusicOn && this.ctx && this.ctx.state === 'running') {
+        this.startBgmLoop();
+      } else if (!this.effectiveMusicOn) {
+        this.stopBgmLoop();
+      }
     }
   }
 
@@ -402,8 +424,9 @@ class FurtifiedAudio {
       const el = document.createElement('audio');
       el.src = this.silentUrl;
       el.loop = true;
-      el.setAttribute('playsinline', 'true');
-      el.volume = 0.01;
+      el.preload = 'auto';
+      el.setAttribute('playsinline', '');
+      el.setAttribute('webkit-playsinline', '');
       this.silentEl = el;
     }
     if (this.silentEl.paused) {
@@ -419,24 +442,46 @@ class FurtifiedAudio {
 
   public unlock(): void {
     if (this.effectiveMuted) return;
+    setWebKitAudioSessionPlayback();
+    this.startSilentChannel();
     if (this.ctx && this.ctx.state === 'running') {
       if (this.bgmWanted && this.effectiveMusicOn && this.bgmSchedulerId === null) {
         this.startBgmLoop();
       }
       return;
     }
-    setWebKitAudioSessionPlayback();
-    this.startSilentChannel();
     const ctx = this.ensureContext();
     if (!ctx) return;
     if ((ctx.state as string) !== 'running' && (ctx.state as string) !== 'closed') {
       void ctx
         .resume()
         .then(() => {
+          try {
+            const silentBuf = ctx.createBuffer(1, 1, ctx.sampleRate);
+            const src = ctx.createBufferSource();
+            src.buffer = silentBuf;
+            src.connect(ctx.destination);
+            src.onended = () => src.disconnect();
+            src.start(0);
+          } catch {
+            // ignore
+          }
           this.syncGain();
           if (this.bgmWanted && this.effectiveMusicOn) this.startBgmLoop();
         })
         .catch(() => {});
+    } else if (ctx.state === 'running') {
+      try {
+        const silentBuf = ctx.createBuffer(1, 1, ctx.sampleRate);
+        const src = ctx.createBufferSource();
+        src.buffer = silentBuf;
+        src.connect(ctx.destination);
+        src.onended = () => src.disconnect();
+        src.start(0);
+      } catch {
+        // ignore
+      }
+      if (this.bgmWanted && this.effectiveMusicOn) this.startBgmLoop();
     }
   }
 
@@ -897,6 +942,9 @@ class FurtifiedAudio {
 
   public play(name: SfxName, comboIndex = 0): void {
     if (!this.effectiveSfxOn) return;
+    if (!this.ctx || (this.ctx.state as string) !== 'running') {
+      this.unlock();
+    }
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running' || !this.sfxGain) return;
 

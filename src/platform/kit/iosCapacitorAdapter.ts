@@ -166,6 +166,9 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
         this.telemetryClient?.handleAppStateChange(isActive);
         if (this.splashActive) return;
         this.setPausedAndAudio(!isActive, isActive);
+        if (isActive && !this.platformPaused && this.platformAudioEnabled) {
+          for (const fn of this.audioListeners) fn(true);
+        }
       });
 
       if (this.isAndroid) {
@@ -185,6 +188,10 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
         const tracking = await AdMob.trackingAuthorizationStatus().catch(() => null);
         if (tracking && tracking.status === 'notDetermined') {
           await AdMob.requestTrackingAuthorization().catch(() => {});
+          // iOS ATT dialog interrupts WKWebView AudioContext; explicitly trigger audio recovery once dismissed
+          if (!this.splashActive && !this.platformPaused && this.platformAudioEnabled) {
+            for (const fn of this.audioListeners) fn(true);
+          }
         }
       }
 

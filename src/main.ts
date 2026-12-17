@@ -23,6 +23,7 @@ async function bootstrap(): Promise<void> {
   soundEngine.setMusicMuted(save.musicMuted);
   soundEngine.setSfxMuted(save.sfxMuted);
   soundEngine.setMusicMode('hub');
+  soundEngine.setPaused(platformBridge.isPlatformPaused());
   soundEngine.setPlatformMuted(!platformBridge.isPlatformAudioEnabled());
 
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
