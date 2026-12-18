@@ -75,7 +75,7 @@
       "localizations": {
         "en-US": {
           "name": "Meowarrior Starter Bundle",
-          "description": "150 Tuna Cans, 400 Dog Tags, and permanent +10% Loot Crown."
+          "description": "150 Tuna Cans, 400 Dog Tags & +10% Loot Crown forever."
         },
         "ja": {
           "name": "ニャンコ騎士スターターパック",
@@ -91,11 +91,11 @@
         },
         "de-DE": {
           "name": "Miaukrieger-Starterpaket",
-          "description": "150 Thunfischdosen, 400 Marken & dauerhafte +10% Beute-Krone."
+          "description": "150 Dosen, 400 Marken & dauerhafte +10% Beute-Krone."
         },
         "es-ES": {
           "name": "Pack Inicial Miauguerrero",
-          "description": "150 Latas de Atun, 400 Chapas y Corona permanente +10% Botin."
+          "description": "150 Latas, 400 Chapas y Corona permanente +10% Botin."
         }
       }
     },
