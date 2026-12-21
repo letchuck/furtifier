@@ -62,7 +62,7 @@ const ADMOB_APP_ID =
   process.env.ADMOB_IOS_APP_ID || 'ca-app-pub-1572166785119996~5791844030';
 const CAP_APP_ID = process.env.CAP_APP_ID || 'com.ikesys.furtifie';
 const CAP_APP_NAME = process.env.CAP_APP_NAME || 'Furtified!';
-const MARKETING_VERSION = process.env.IOS_MARKETING_VERSION || '1.0.0';
+const MARKETING_VERSION = process.env.IOS_MARKETING_VERSION || '1.0.1';
 const LOCK_PORTRAIT = (process.env.IOS_LOCK_PORTRAIT ?? 'true') !== 'false';
 const ATT_PROMPT =
   process.env.IOS_ATT_PROMPT ||
