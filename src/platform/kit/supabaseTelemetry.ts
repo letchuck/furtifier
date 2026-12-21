@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import { DeviceType } from './types';
 
@@ -50,6 +50,66 @@ const MAX_BATCH_SIZE = 40;
 const MAX_QUEUE_SIZE = 120;
 const SESSION_GAP_MS = 30 * 60 * 1000;
 const MAX_PERF_SAMPLES_PER_SESSION = 12;
+
+interface FirebaseBridgePluginApi {
+  logEvent(opts: {
+    name: string;
+    params?: Record<string, string | number | boolean>;
+  }): Promise<void>;
+}
+
+const FirebaseBridge = registerPlugin<FirebaseBridgePluginApi>('FirebaseBridge');
+const FIREBASE_BLOCKED_EVENTS = new Set([
+  'performance_sample',
+  'session_start',
+  'session_started',
+  'session_end',
+  'first_open',
+  'ad_impression',
+  'in_app_purchase',
+  'app_update',
+  'os_update',
+  'screen_view',
+  'user_engagement',
+  'game_ready',
+  'ump_consent_resolved',
+]);
+
+function forwardToFirebaseAnalytics(
+  eventName: string,
+  props: Record<string, string | number | boolean>
+): void {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return;
+  if (
+    !eventName ||
+    FIREBASE_BLOCKED_EVENTS.has(eventName) ||
+    eventName.startsWith('firebase_') ||
+    eventName.startsWith('ga_') ||
+    eventName.startsWith('google_')
+  ) {
+    return;
+  }
+  const fbName = eventName.slice(0, 40);
+  if (!/^[a-z][a-z0-9_]*$/.test(fbName)) return;
+  const cleanParams: Record<string, string | number | boolean> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(props)) {
+    if (count >= 25) break;
+    const pk = k.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 40);
+    if (!/^[a-z][a-z0-9_]*$/.test(pk)) continue;
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      cleanParams[pk] = v;
+      count += 1;
+    } else if (typeof v === 'boolean') {
+      cleanParams[pk] = v;
+      count += 1;
+    } else if (typeof v === 'string') {
+      cleanParams[pk] = v.length > 100 ? v.slice(0, 100) : v;
+      count += 1;
+    }
+  }
+  void FirebaseBridge.logEvent({ name: fbName, params: cleanParams }).catch(() => {});
+}
 
 function generateUuidV4(): string {
   try {
@@ -239,6 +299,7 @@ export class SupabaseTelemetryClient {
     }
 
     const props = sanitizeProps(data);
+    forwardToFirebaseAnalytics(safeName, props);
     const clientTs = new Date().toISOString();
 
     if (!this.initialized || !this.meta) {

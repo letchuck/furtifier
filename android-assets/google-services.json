@@ -1,0 +1,276 @@
+{
+  "project_info": {
+    "project_number": "563067538431",
+    "project_id": "ikemoto-games",
+    "storage_bucket": "ikemoto-games.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:51d9d2ba43bb55924035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.abyssal"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:bb32cd578a88b5644035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.bentobox"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:a622d0a1f3510cd94035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.clawforge"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:e01674d3fcf8cc3e4035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.furtified"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:397e5541c42b721f4035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.gesso"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:be9207ca05cbd45c4035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.matchatycoon"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:75e79b15ec1609eb4035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.nightexpress"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:8e1c787a1dd662be4035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.onsentycoon"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:ab784c56c37c3a394035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.pirateskip"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:39045d688adf8e874035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.rampager"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:9a3ef9d21ea93b7b4035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.sharkcove"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:fdbeb4ec5319d6b24035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.stem"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:5110ebf344dc433b4035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.switchyard"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:563067538431:android:abdcc8f34745a6de4035ca",
+        "android_client_info": {
+          "package_name": "com.ikesys.unbolt"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCVPS1nAOrx61-K6G_M3p7ro42m9Dv4QhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

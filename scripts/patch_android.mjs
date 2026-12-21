@@ -27,6 +27,9 @@ const APP_DIR = path.join(ANDROID_DIR, 'app');
 const MAIN_DIR = path.join(APP_DIR, 'src', 'main');
 const MANIFEST_PATH = path.join(MAIN_DIR, 'AndroidManifest.xml');
 const BUILD_GRADLE_PATH = path.join(APP_DIR, 'build.gradle');
+const ROOT_BUILD_GRADLE_PATH = path.join(ANDROID_DIR, 'build.gradle');
+const GOOGLE_SERVICES_SRC = path.join(ROOT, 'android-assets', 'google-services.json');
+const GOOGLE_SERVICES_DST = path.join(APP_DIR, 'google-services.json');
 const VARIABLES_GRADLE_PATH = path.join(ANDROID_DIR, 'variables.gradle');
 const RES_DIR = path.join(MAIN_DIR, 'res');
 const STRINGS_PATH = path.join(RES_DIR, 'values', 'strings.xml');
@@ -202,6 +205,23 @@ if (existsSync(VARIABLES_GRADLE_PATH)) {
 }
 
 // 3. Patch android/app/build.gradle (applicationId, versionCode, versionName, release signing)
+// IKEMOTO_FIREBASE_BRIDGE
+if (existsSync(GOOGLE_SERVICES_SRC)) {
+  copyFileSync(GOOGLE_SERVICES_SRC, GOOGLE_SERVICES_DST);
+  console.log('[patch_android] Copied android-assets/google-services.json -> android/app/google-services.json');
+}
+const HAS_FIREBASE = existsSync(GOOGLE_SERVICES_DST);
+if (HAS_FIREBASE && existsSync(ROOT_BUILD_GRADLE_PATH)) {
+  let rootGradle = readFileSync(ROOT_BUILD_GRADLE_PATH, 'utf8');
+  if (!rootGradle.includes('com.google.gms:google-services')) {
+    rootGradle = rootGradle.replace(
+      /(classpath\s+['"]com\.android\.tools\.build:gradle:[^'"]+['"])/,
+      `$1\n        classpath 'com.google.gms:google-services:4.4.2'`
+    );
+    writeFileSync(ROOT_BUILD_GRADLE_PATH, rootGradle, 'utf8');
+  }
+}
+
 if (existsSync(BUILD_GRADLE_PATH)) {
   let gradle = readFileSync(BUILD_GRADLE_PATH, 'utf8');
 
@@ -239,6 +259,13 @@ if (existsSync(BUILD_GRADLE_PATH)) {
     gradle = gradle.replace(
       /(release\s*\{[\s\S]*?)minifyEnabled\s+(?:true|false)/,
       `$1minifyEnabled false\n            if (signingConfigs.release.storeFile != null) {\n                signingConfig signingConfigs.release\n            }`
+    );
+  }
+
+  if (HAS_FIREBASE && !gradle.includes('com.google.firebase:firebase-analytics')) {
+    gradle = gradle.replace(
+      /(implementation\s+project\(':capacitor-android'\))/,
+      `$1\n    implementation platform("com.google.firebase:firebase-bom:33.12.0")\n    implementation "com.google.firebase:firebase-analytics"`
     );
   }
 
@@ -315,6 +342,89 @@ if (mainActivityPath) {
     .split(/\r?\n/)
     .find((l) => l.trim().startsWith('package ')) || `package ${CAP_APP_ID};`;
 
+  const firebaseBridgePath = path.join(path.dirname(mainActivityPath), 'FirebaseBridgePlugin.java');
+  const firebaseBridgeJava = HAS_FIREBASE
+    ? `${pkgLine}
+
+import android.content.Context;
+import android.os.Bundle;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.firebase.analytics.FirebaseAnalytics;
+import java.util.Iterator;
+
+@CapacitorPlugin(name = "FirebaseBridge")
+public class FirebaseBridgePlugin extends Plugin {
+    @PluginMethod
+    public void logEvent(PluginCall call) {
+        String name = call.getString("name");
+        if (name == null || name.isEmpty()) {
+            call.resolve();
+            return;
+        }
+        try {
+            Context ctx = getContext();
+            if (ctx == null) {
+                call.resolve();
+                return;
+            }
+            Bundle bundle = new Bundle();
+            JSObject params = call.getObject("params");
+            if (params != null) {
+                Iterator<String> keys = params.keys();
+                int count = 0;
+                while (keys.hasNext() && count < 25) {
+                    String key = keys.next();
+                    Object val = params.opt(key);
+                    if (val instanceof Number) {
+                        double d = ((Number) val).doubleValue();
+                        if (!Double.isNaN(d) && !Double.isInfinite(d)) {
+                            if (val instanceof Integer || val instanceof Long) {
+                                bundle.putLong(key, ((Number) val).longValue());
+                            } else {
+                                bundle.putDouble(key, d);
+                            }
+                            count++;
+                        }
+                    } else if (val instanceof Boolean) {
+                        bundle.putLong(key, ((Boolean) val) ? 1L : 0L);
+                        count++;
+                    } else if (val != null) {
+                        String s = String.valueOf(val);
+                        if (s.length() > 100) s = s.substring(0, 100);
+                        bundle.putString(key, s);
+                        count++;
+                    }
+                }
+            }
+            FirebaseAnalytics.getInstance(ctx).logEvent(name, bundle);
+        } catch (Throwable ignored) {
+            // Never crash gameplay on analytics failure
+        }
+        call.resolve();
+    }
+}
+`
+    : `${pkgLine}
+
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "FirebaseBridge")
+public class FirebaseBridgePlugin extends Plugin {
+    @PluginMethod
+    public void logEvent(PluginCall call) {
+        call.resolve();
+    }
+}
+`;
+  writeFileSync(firebaseBridgePath, firebaseBridgeJava, 'utf8');
+
   const mainActivityJava = `${pkgLine}
 
 import android.os.Build;
@@ -335,6 +445,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(FirebaseBridgePlugin.class);
         super.onCreate(savedInstanceState);
         enableImmersiveFullscreen();
         optimizeWebViewForGaming();
