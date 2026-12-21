@@ -246,6 +246,9 @@ class FurtifiedAudio {
       if (document.visibilityState === 'hidden') {
         this.pauseSilentChannel();
         this.stopBgmLoop();
+        if (this.ctx && this.ctx.state === 'running') {
+          void this.ctx.suspend().catch(() => {});
+        }
       } else if (!this.effectiveMuted) {
         this.unlock();
       }

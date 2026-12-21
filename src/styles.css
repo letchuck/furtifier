@@ -63,6 +63,7 @@ body,
   width: 100%;
   height: 100%;
   touch-action: none;
+  transform: translateZ(0);
 }
 
 #ui-root {
@@ -73,6 +74,7 @@ body,
   flex-direction: column;
   justify-content: space-between;
   padding: 0 0 calc(var(--safe-bottom) + 10px);
+  contain: layout style;
 }
 
 .ui-interactive {
@@ -226,6 +228,7 @@ body,
   align-items: center;
   gap: 8px;
   z-index: 18;
+  contain: layout style;
 }
 
 .play-rail--left {
@@ -364,6 +367,7 @@ body,
   position: relative;
   z-index: 25;
   flex-shrink: 0;
+  contain: layout style;
 }
 
 .top-banner-row {
@@ -407,6 +411,18 @@ body,
 
 .bstat--hp {
   color: #ffe0de;
+}
+
+.bstat--hp.is-danger {
+  color: #ff6b6b;
+  transform: scale(1.06);
+}
+
+.sticker-btn--skill.is-urgent {
+  transform: scale(1.08);
+  outline: 3px solid #6ec6ff;
+  outline-offset: 2px;
+  border-radius: 16px;
 }
 
 .bstat--btn {
@@ -728,6 +744,7 @@ body,
   flex-direction: column;
   align-items: center;
   gap: 6px;
+  contain: layout style;
 }
 
 .wave-row {
@@ -1026,6 +1043,7 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
+  contain: layout style;
 }
 
 .skill-bar {
@@ -2841,4 +2859,109 @@ body,
     opacity: 1;
     transform: translateY(var(--card-y, 0px)) scale(1) rotate(var(--card-tilt, 0deg));
   }
+}
+
+/* =========================================================
+   Android WebView & Low-Tier GPU Compositor Fast-Path
+   Eliminates Skia/SurfaceFlinger full-screen re-composites,
+   blurred shadows, offscreen filter targets, and infinite HUD animations.
+   ========================================================= */
+body.platform-android *,
+body.perf-low * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body.platform-android .logo-img,
+body.perf-low .logo-img,
+body.platform-android .tier-name,
+body.perf-low .tier-name {
+  filter: none !important;
+}
+
+body.platform-android .sticker-btn--skill.cooling .skill-ico-img,
+body.perf-low .sticker-btn--skill.cooling .skill-ico-img {
+  filter: none !important;
+  opacity: 0.36;
+}
+
+body.platform-android .rail-upg-btn.is-ko .rail-cat-frame,
+body.perf-low .rail-upg-btn.is-ko .rail-cat-frame {
+  filter: none !important;
+  opacity: 0.48;
+}
+
+/* Stop infinite decorative HUD animations that force every-frame DOM compositing */
+body.platform-android .boss-banner,
+body.platform-android .laser-banner,
+body.platform-android .pill.combo,
+body.platform-android .badge-dot,
+body.platform-android .logo-img,
+body.platform-android .play-cta,
+body.platform-android .daily-cta-banner,
+body.platform-android .adopt-burst,
+body.platform-android .adopt-crate-img,
+body.platform-android .relic-pick-img,
+body.platform-android .cat-tile-badge--asc,
+body.perf-low .boss-banner,
+body.perf-low .laser-banner,
+body.perf-low .pill.combo,
+body.perf-low .badge-dot,
+body.perf-low .logo-img,
+body.perf-low .play-cta,
+body.perf-low .daily-cta-banner,
+body.perf-low .adopt-burst,
+body.perf-low .adopt-crate-img,
+body.perf-low .relic-pick-img,
+body.perf-low .cat-tile-badge--asc {
+  animation: none !important;
+}
+
+/* Replace heavy Gaussian-blur multi-layer box-shadows with zero-blur hard comic rims */
+body.platform-android .top-banner,
+body.perf-low .top-banner {
+  box-shadow: 0 2px 0 var(--cocoa);
+}
+
+body.platform-android .top-wave-fill,
+body.perf-low .top-wave-fill {
+  box-shadow: none;
+  transition: none;
+}
+
+body.platform-android .banner-ctrl-btn,
+body.platform-android .rail-cat-frame,
+body.platform-android .rail-cost,
+body.platform-android .boss-banner,
+body.platform-android .laser-banner,
+body.platform-android .toast,
+body.platform-android .tier-switcher,
+body.platform-android .play-cta,
+body.platform-android .pill,
+body.platform-android .icon-btn,
+body.perf-low .banner-ctrl-btn,
+body.perf-low .rail-cat-frame,
+body.perf-low .rail-cost,
+body.perf-low .boss-banner,
+body.perf-low .laser-banner,
+body.perf-low .toast,
+body.perf-low .tier-switcher,
+body.perf-low .play-cta,
+body.perf-low .pill,
+body.perf-low .icon-btn {
+  box-shadow: 0 2px 0 var(--cocoa);
+}
+
+/* Simplify 5-pass HUD text-shadow to 1 crisp comic drop shadow */
+body.platform-android .bstat,
+body.platform-android .sticker-lbl,
+body.platform-android .rail-lbl,
+body.platform-android .top-wave-overlay,
+body.platform-android .skill-cd-num,
+body.perf-low .bstat,
+body.perf-low .sticker-lbl,
+body.perf-low .rail-lbl,
+body.perf-low .top-wave-overlay,
+body.perf-low .skill-cd-num {
+  text-shadow: 0 1.5px 0 var(--cocoa);
 }

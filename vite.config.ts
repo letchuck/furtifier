@@ -49,7 +49,7 @@ export default defineConfig(({ mode }) => {
   const isIos = mode === 'ios' || process.env.VITE_PLATFORM === 'ios';
   const isMobile = isIos || isAndroid;
   const outDir = isAndroid ? 'dist-android' : isIos ? 'dist-ios' : 'dist';
-  // Read Android versionName from codemagic.yaml so Android telemetry matches Play Console (2.0.2)
+  // Read Android versionName from codemagic.yaml so Android telemetry matches Play Console (2.0.4)
   let androidVersion = gameVersion;
   const cmPath = path.resolve(__dirname, 'codemagic.yaml');
   if (isAndroid && existsSync(cmPath)) {

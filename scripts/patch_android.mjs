@@ -92,8 +92,8 @@ const CAP_APP_ID = process.env.CAP_APP_ID || defaultAppId;
 const CAP_APP_NAME = process.env.CAP_APP_NAME || defaultAppName;
 const VERSION_NAME = process.env.ANDROID_VERSION_NAME || defaultVersionName;
 const VERSION_CODE = process.env.ANDROID_VERSION_CODE
-  ? Math.max(12, Number.parseInt(process.env.ANDROID_VERSION_CODE, 10) || 12)
-  : 12 + (Number.parseInt(process.env.PROJECT_BUILD_NUMBER || '0', 10) || 0);
+  ? Math.max(14, Number.parseInt(process.env.ANDROID_VERSION_CODE, 10) || 14)
+  : 14 + (Number.parseInt(process.env.PROJECT_BUILD_NUMBER || '0', 10) || 0);
 const ORIENTATION = process.env.ANDROID_ORIENTATION || defaultOrientation;
 const ADMOB_ANDROID_APP_ID = process.env.ADMOB_ANDROID_APP_ID || defaultAdMobAppId;
 const USES_NOTIFICATIONS =
@@ -168,9 +168,15 @@ if (existsSync(MANIFEST_PATH)) {
     xml = xml.replace(/<\/application>/, `${adMobMeta}\n    </application>`);
   }
 
-  // Ensure hardwareAccelerated="true" on <application>
+  // Ensure hardwareAccelerated="true", largeHeap="true" & appCategory="game" (Android 16+ large-screen orientation & Game Mode)
   if (!xml.includes('android:hardwareAccelerated=')) {
     xml = xml.replace(/<application\b/, '<application\n        android:hardwareAccelerated="true"');
+  }
+  if (!xml.includes('android:largeHeap=')) {
+    xml = xml.replace(/<application\b/, '<application\n        android:largeHeap="true"');
+  }
+  if (!xml.includes('android:appCategory=')) {
+    xml = xml.replace(/<application\b/, '<application\n        android:appCategory="game"');
   }
 
   // Set android:screenOrientation on MainActivity
@@ -311,7 +317,10 @@ if (mainActivityPath) {
 
   const mainActivityJava = `${pkgLine}
 
+import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -328,14 +337,14 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         enableImmersiveFullscreen();
-        configureWebViewMedia();
+        optimizeWebViewForGaming();
         bindDisplayCutoutInsets();
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        configureWebViewMedia();
+        optimizeWebViewForGaming();
         injectSafeAreaVars(lastCutoutTopDp, lastCutoutBottomDp);
     }
 
@@ -348,9 +357,23 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void configureWebViewMedia() {
-        if (this.bridge != null && this.bridge.getWebView() != null) {
-            this.bridge.getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+    private void optimizeWebViewForGaming() {
+        try {
+            if (this.bridge == null) return;
+            WebView webView = this.bridge.getWebView();
+            if (webView == null) return;
+            webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            }
+            WebSettings settings = webView.getSettings();
+            if (settings != null) {
+                settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+                settings.setMediaPlaybackRequiresUserGesture(false);
+            }
+        } catch (Throwable ignored) {
+            // Keep startup resilient across all Android WebView versions
         }
     }
 
@@ -391,7 +414,7 @@ public class MainActivity extends BridgeActivity {
 }
 `;
   writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
-  console.log(`[patch_android] Patched ${path.relative(ROOT, mainActivityPath)} (immersive fullscreen + cutout insets + media playback)`);
+  console.log(`[patch_android] Patched ${path.relative(ROOT, mainActivityPath)} (immersive fullscreen + cutout insets + gaming WebView)`);
 }
 
 // 7. Copy pre-generated Android launcher icons, adaptive icons, splash & notification icons

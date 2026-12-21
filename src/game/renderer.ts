@@ -220,6 +220,9 @@ export interface RenderSceneState {
   rallyHint?: { alpha: number; text: string; x: number; y: number };
   titleDemo: boolean;
   frenzyBoostActive: boolean;
+  perfTier: 0 | 1 | 2;
+  isAndroid: boolean;
+  renderScale: number;
 }
 
 interface DecorItem {
@@ -301,6 +304,27 @@ const MAP_URLS: Partial<Record<BiomeStyle['theme'], string>> = {
   citadel: './maps/bg_citadel.webp',
 };
 
+const BACKDROP_PAD = 12;
+const FLOAT_FONT_CACHE: Record<number, string> = {};
+
+function getFloatFont(sz: number): string {
+  const q = Math.max(10, Math.min(34, Math.round(sz / 2) * 2));
+  let f = FLOAT_FONT_CACHE[q];
+  if (!f) {
+    f = `700 ${q}px Fredoka, sans-serif`;
+    FLOAT_FONT_CACHE[q] = f;
+  }
+  return f;
+}
+
+interface CachedSprite {
+  canvas: HTMLCanvasElement;
+  ox: number;
+  oy: number;
+  lw: number;
+  lh: number;
+}
+
 export class FurtifiedRenderer {
   private grassTufts: DecorItem[] = [];
   private flowers: DecorItem[] = [];
@@ -309,6 +333,17 @@ export class FurtifiedRenderer {
   private groundCache: Partial<Record<BiomeStyle['theme'], HTMLCanvasElement>> = {};
   private mapImages: Partial<Record<BiomeStyle['theme'], HTMLImageElement>> = {};
   private mapLoaded: Partial<Record<BiomeStyle['theme'], boolean>> = {};
+  private backdropCanvas: HTMLCanvasElement | null = null;
+  private backdropKey = '';
+  private keepCanvas: HTMLCanvasElement | null = null;
+  private keepKey = '';
+  private redVignetteStamp: HTMLCanvasElement | null = null;
+  private greenVignetteStamp: HTMLCanvasElement | null = null;
+  private sunbeamStamp: HTMLCanvasElement | null = null;
+  private torchGlowStamp: HTMLCanvasElement | null = null;
+  private dogSpriteCache = new Map<string, CachedSprite>();
+  private dogSpriteBiome: BiomeStyle['theme'] | '' = '';
+  private catSpriteCache = new Map<string, CachedSprite>();
   private sortScratch: Array<{ y: number; kind: 'hero' | 'cat' | 'dog'; ref: unknown }> = [];
   private atmoR = 255;
   private atmoG = 248;
@@ -331,10 +366,246 @@ export class FurtifiedRenderer {
       img.decoding = 'async';
       img.onload = () => {
         this.mapLoaded[theme] = true;
+        this.backdropKey = '';
       };
       img.src = url;
       this.mapImages[theme] = img;
     }
+  }
+
+  private ensureOverlayStamps(): void {
+    if (this.redVignetteStamp || typeof document === 'undefined') return;
+
+    const mkCanvas = (w: number, h: number) => {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      return c;
+    };
+
+    // 1. Red edge vignette (shared by Keep hit flash + Boss storm vignette)
+    const red = mkCanvas(256, 256);
+    const rg = red.getContext('2d');
+    if (rg) {
+      const grad = rg.createRadialGradient(128, 115, 56, 128, 115, 166);
+      grad.addColorStop(0, 'rgba(220, 32, 42, 0)');
+      grad.addColorStop(1, 'rgba(220, 32, 42, 1)');
+      rg.fillStyle = grad;
+      rg.fillRect(0, 0, 256, 256);
+    }
+    this.redVignetteStamp = red;
+
+    // 2. Green edge vignette (Catnip Frenzy)
+    const green = mkCanvas(256, 256);
+    const gg = green.getContext('2d');
+    if (gg) {
+      const grad = gg.createRadialGradient(128, 115, 64, 128, 115, 166);
+      grad.addColorStop(0, 'rgba(62, 201, 110, 0)');
+      grad.addColorStop(1, 'rgba(62, 201, 110, 1)');
+      gg.fillStyle = grad;
+      gg.fillRect(0, 0, 256, 256);
+    }
+    this.greenVignetteStamp = green;
+
+    // 3. Golden Hour diagonal sunbeam wash
+    const sun = mkCanvas(256, 256);
+    const sg = sun.getContext('2d');
+    if (sg) {
+      const grad = sg.createLinearGradient(0, 0, 192, 192);
+      grad.addColorStop(0, 'rgba(255, 224, 130, 1)');
+      grad.addColorStop(0.55, 'rgba(255, 160, 64, 0.3)');
+      grad.addColorStop(1, 'rgba(255, 120, 40, 0)');
+      sg.fillStyle = grad;
+      sg.fillRect(0, 0, 256, 256);
+    }
+    this.sunbeamStamp = sun;
+
+    // 4. Keep warm torchlight radial halo (blitted only over halo bounding box)
+    const torch = mkCanvas(192, 192);
+    const tg = torch.getContext('2d');
+    if (tg) {
+      const grad = tg.createRadialGradient(96, 96, 8, 96, 96, 96);
+      grad.addColorStop(0, 'rgba(255, 212, 110, 0.85)');
+      grad.addColorStop(0.45, 'rgba(255, 152, 56, 0.42)');
+      grad.addColorStop(1, 'rgba(255, 120, 32, 0)');
+      tg.fillStyle = grad;
+      tg.fillRect(0, 0, 192, 192);
+    }
+    this.torchGlowStamp = torch;
+  }
+
+  private getOrBakeBackdrop(
+    biome: BiomeStyle,
+    width: number,
+    height: number,
+    scale: number,
+    cx: number,
+    cy: number,
+    renderScale: number
+  ): HTMLCanvasElement | null {
+    if (typeof document === 'undefined') return null;
+    const mapReady = Boolean(this.mapImages[biome.theme] && this.mapLoaded[biome.theme]);
+    const qScale = Math.max(0.5, Math.min(2.5, renderScale));
+    const key = `${biome.theme}|${mapReady ? 1 : 0}|${width}|${height}|${Math.round(qScale * 100)}`;
+    if (this.backdropCanvas && this.backdropKey === key) {
+      return this.backdropCanvas;
+    }
+
+    const bw = width + BACKDROP_PAD * 2;
+    const bh = height + BACKDROP_PAD * 2;
+    const pw = Math.max(1, Math.ceil(bw * qScale));
+    const ph = Math.max(1, Math.ceil(bh * qScale));
+
+    if (!this.backdropCanvas) {
+      this.backdropCanvas = document.createElement('canvas');
+    }
+    if (this.backdropCanvas.width !== pw) this.backdropCanvas.width = pw;
+    if (this.backdropCanvas.height !== ph) this.backdropCanvas.height = ph;
+
+    const g = this.backdropCanvas.getContext('2d', { alpha: false });
+    if (!g) return null;
+
+    g.save();
+    g.setTransform(pw / bw, 0, 0, ph / bh, 0, 0);
+
+    // 1. Opaque base grass fill + sunlit radial vignette (baked once!)
+    g.fillStyle = biome.grassA;
+    g.fillRect(0, 0, bw, bh);
+
+    const bcx = cx + BACKDROP_PAD;
+    const bcy = cy + BACKDROP_PAD;
+    const bgGrad = g.createRadialGradient(
+      bcx,
+      bcy,
+      20 * scale,
+      bcx,
+      bcy,
+      Math.max(width, height) * 0.75
+    );
+    bgGrad.addColorStop(0, 'rgba(255, 250, 205, 0.16)');
+    bgGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0)');
+    bgGrad.addColorStop(1, 'rgba(18, 36, 18, 0.34)');
+    g.fillStyle = bgGrad;
+    g.fillRect(0, 0, bw, bh);
+
+    // 2. Painted WebP biome map (pre-scaled once to target resolution!) OR procedural ground cache
+    g.save();
+    g.translate(bcx, bcy);
+    g.scale(scale, scale);
+    const mapImg = this.mapImages[biome.theme];
+    if (mapReady && mapImg) {
+      const halfW = Math.max(bcx, bw - bcx) / scale;
+      const halfH = Math.max(bcy, bh - bcy) / scale;
+      const mapSize = Math.ceil(Math.max(halfW, halfH) * 2) + 8;
+      const half = mapSize / 2;
+      g.drawImage(mapImg, -half, -half, mapSize, mapSize);
+    } else {
+      const cached = this.getOrBakeGroundCanvas(biome);
+      if (cached) {
+        g.drawImage(cached, -cached.width / 2, -cached.height / 2);
+      }
+    }
+    g.restore();
+
+    // 3. Bake subtle biome color tint into static backdrop (eliminates per-frame full-screen fillRect!)
+    if (biome.tint !== 'rgba(255,248,210,0)') {
+      g.fillStyle = biome.tint;
+      g.fillRect(0, 0, bw, bh);
+    }
+
+    g.restore();
+    this.backdropKey = key;
+    return this.backdropCanvas;
+  }
+
+  private getDogSprite(
+    kind: DogKind,
+    r: number,
+    biomeTheme: BiomeStyle['theme'],
+    variant: 'n' | 'f' | 'c',
+    frame: 0 | 1 | 2
+  ): CachedSprite | null {
+    if (typeof document === 'undefined') return null;
+    if (this.dogSpriteBiome !== biomeTheme) {
+      this.dogSpriteCache.clear();
+      this.dogSpriteBiome = biomeTheme;
+    }
+    const key = `${kind}|${variant}|${frame}`;
+    const existing = this.dogSpriteCache.get(key);
+    if (existing) return existing;
+
+    const left = Math.ceil(r * 2.25);
+    const right = Math.ceil(r * 2.35);
+    const top = Math.ceil(r * 2.15);
+    const bottom = Math.ceil(r * 1.45);
+    const lw = left + right;
+    const lh = top + bottom;
+    const stampScale = 1.65;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.ceil(lw * stampScale));
+    canvas.height = Math.max(1, Math.ceil(lh * stampScale));
+    const g = canvas.getContext('2d');
+    if (!g) return null;
+
+    g.save();
+    g.scale(canvas.width / lw, canvas.height / lh);
+    g.translate(left, top);
+    drawProceduralDogSprite(g, kind, r, {
+      time: frame === 1 ? 0.18 : 0,
+      flash: variant === 'f',
+      chilled: variant === 'c',
+      attackAnim: frame === 2 ? 0.5 : 0,
+      walkPhase: frame === 1 ? Math.PI * 1.5 : Math.PI * 0.5,
+      biomeTheme,
+    });
+    g.restore();
+
+    const entry: CachedSprite = { canvas, ox: left, oy: top, lw, lh };
+    this.dogSpriteCache.set(key, entry);
+    return entry;
+  }
+
+  private getCatSprite(
+    def: CatDef,
+    variant: 'n' | 'f' | 'c',
+    frame: 0 | 1 | 2
+  ): CachedSprite | null {
+    if (typeof document === 'undefined') return null;
+    const key = `${def.id}|${variant}|${frame}`;
+    const existing = this.catSpriteCache.get(key);
+    if (existing) return existing;
+    if (this.catSpriteCache.size > 48) {
+      this.catSpriteCache.clear();
+    }
+
+    const left = 30;
+    const right = 56;
+    const top = 44;
+    const bottom = 26;
+    const lw = left + right;
+    const lh = top + bottom;
+    const stampScale = 1.75;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(lw * stampScale);
+    canvas.height = Math.ceil(lh * stampScale);
+    const g = canvas.getContext('2d');
+    if (!g) return null;
+
+    g.save();
+    g.scale(canvas.width / lw, canvas.height / lh);
+    g.translate(left, top);
+    drawProceduralCatSprite(g, def, {
+      time: frame === 1 ? 0.2 : 0,
+      flash: variant === 'f',
+      catnip: variant === 'c',
+      attackAnim: frame === 2 ? 0.5 : 0,
+      walkPhase: frame === 1 ? Math.PI * 1.5 : Math.PI * 0.5,
+    });
+    g.restore();
+
+    const entry: CachedSprite = { canvas, ox: left, oy: top, lw, lh };
+    this.catSpriteCache.set(key, entry);
+    return entry;
   }
 
   private seedDecor(): void {
@@ -411,24 +682,42 @@ export class FurtifiedRenderer {
     const tierDef = WORLD_TIER_BY_ID[state.tierId] || WORLD_TIER_BY_ID[1];
     const biome = WORLD_BIOMES[tierDef.theme];
     const { scale, cx, cy } = this.getWorldScale(width, height);
-
-    ctx.save();
-    ctx.fillStyle = biome.grassA;
-    ctx.fillRect(0, 0, width, height);
-
-    const bgGrad = ctx.createRadialGradient(cx, cy, 20 * scale, cx, cy, Math.max(width, height) * 0.75);
-    bgGrad.addColorStop(0, 'rgba(255, 250, 205, 0.16)');
-    bgGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0)');
-    bgGrad.addColorStop(1, 'rgba(18, 36, 18, 0.34)');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, width, height);
+    const useSpriteCache = state.isAndroid || state.perfTier >= 1;
+    const perfTier = state.perfTier;
 
     const shakeX = state.cameraShake > 0.01 ? (Math.random() - 0.5) * state.cameraShake * 8 : 0;
     const shakeY = state.cameraShake > 0.01 ? (Math.random() - 0.5) * state.cameraShake * 8 : 0;
+
+    ctx.save();
+    // Single pre-baked full-viewport backdrop blit (grassA + bgGrad + painted biome map + biome.tint)!
+    const backdrop = this.getOrBakeBackdrop(
+      biome,
+      width,
+      height,
+      scale,
+      cx,
+      cy,
+      state.renderScale
+    );
+    if (backdrop) {
+      ctx.drawImage(
+        backdrop,
+        -BACKDROP_PAD + shakeX,
+        -BACKDROP_PAD + shakeY,
+        width + BACKDROP_PAD * 2,
+        height + BACKDROP_PAD * 2
+      );
+    } else {
+      ctx.fillStyle = biome.grassA;
+      ctx.fillRect(0, 0, width, height);
+    }
+
     ctx.translate(cx + shakeX, cy + shakeY);
     ctx.scale(scale, scale);
 
-    this.drawGround(ctx, biome, state, width, height, scale, cx, cy);
+    if (!this.mapLoaded[biome.theme] && perfTier < 2) {
+      this.drawGroundFallbackDetails(ctx, biome, state);
+    }
     this.drawDecals(ctx, state.decals);
     this.drawBiomeHazards(ctx, state.hazards, state.time);
     this.drawRangeRing(ctx, state);
@@ -463,70 +752,59 @@ export class FurtifiedRenderer {
           item.ref as RenderCat,
           state.time,
           state.hero.catnipActive,
-          state.megaCatScale
+          state.megaCatScale,
+          useSpriteCache,
+          perfTier
         );
       } else {
-        this.drawDog(ctx, item.ref as RenderDog, state.time, biome.theme);
+        this.drawDog(ctx, item.ref as RenderDog, state.time, biome.theme, useSpriteCache, perfTier);
       }
     }
 
-    this.drawCorpses(ctx, state.corpses);
+    this.drawCorpses(ctx, state.corpses, perfTier);
     this.drawOrbSaws(ctx, state.saws);
     if (state.laserBeam) this.drawLaserBeam(ctx, state.laserBeam, state.time);
-    this.drawProjectiles(ctx, state.projectiles);
+    this.drawProjectiles(ctx, state.projectiles, perfTier);
     this.drawLightnings(ctx, state.lightnings);
-    this.drawParticles(ctx, state.particles);
+    this.drawParticles(ctx, state.particles, perfTier);
     this.drawLoots(ctx, state.loots, state.time);
-    this.drawFloatTexts(ctx, state.floatTexts);
+    this.drawFloatTexts(ctx, state.floatTexts, perfTier);
     if (!this.mapLoaded[biome.theme]) {
       this.drawBorderTrees(ctx, biome, state.time);
     }
-    this.drawButterflies(ctx, biome, state.time);
-    this.drawCloudShadows(ctx, biome, state.time);
+    if (perfTier === 0) {
+      this.drawButterflies(ctx, biome, state.time);
+      this.drawCloudShadows(ctx, biome, state.time);
+    }
 
     ctx.restore();
 
-    this.drawAmbientWeather(ctx, width, height, biome, state.time);
-
-    if (biome.tint !== 'rgba(255,248,210,0)') {
-      ctx.fillStyle = biome.tint;
-      ctx.fillRect(0, 0, width, height);
+    if (perfTier === 0) {
+      this.drawAmbientWeather(ctx, width, height, biome, state.time, state.isAndroid);
     }
 
-    // Dynamic Wave Time-of-Day lighting (Daylight -> Golden Sunset -> Twilight Torchlight -> Dusk + Boss Storm!)
+    // Dynamic Wave Time-of-Day lighting using pre-baked gradient stamps (ZERO per-frame gradient allocations!)
     this.drawWaveAtmosphere(ctx, width, height, cx, cy, scale, state);
 
     // Crisp red edge vignette flash whenever the Keep takes a hit!
     if (state.hero.hitFlash > 0.02) {
-      const a = Math.min(0.42, state.hero.hitFlash * 0.42);
-      const rg = ctx.createRadialGradient(
-        width * 0.5,
-        height * 0.45,
-        Math.min(width, height) * 0.22,
-        width * 0.5,
-        height * 0.45,
-        Math.max(width, height) * 0.65
-      );
-      rg.addColorStop(0, 'rgba(220, 32, 42, 0)');
-      rg.addColorStop(1, `rgba(220, 32, 42, ${a})`);
-      ctx.fillStyle = rg;
-      ctx.fillRect(0, 0, width, height);
+      this.ensureOverlayStamps();
+      if (this.redVignetteStamp) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(0.42, state.hero.hitFlash * 0.42);
+        ctx.drawImage(this.redVignetteStamp, 0, 0, width, height);
+        ctx.restore();
+      }
     }
 
     if (state.hero.catnipActive) {
-      const pulse = 0.14 + Math.sin(state.time * 12) * 0.04;
-      const g = ctx.createRadialGradient(
-        width * 0.5,
-        height * 0.45,
-        Math.min(width, height) * 0.25,
-        width * 0.5,
-        height * 0.45,
-        Math.max(width, height) * 0.65
-      );
-      g.addColorStop(0, 'rgba(62, 201, 110, 0)');
-      g.addColorStop(1, `rgba(62, 201, 110, ${pulse})`);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, width, height);
+      this.ensureOverlayStamps();
+      if (this.greenVignetteStamp) {
+        ctx.save();
+        ctx.globalAlpha = 0.14 + Math.sin(state.time * 12) * 0.04;
+        ctx.drawImage(this.greenVignetteStamp, 0, 0, width, height);
+        ctx.restore();
+      }
     }
   }
 
@@ -811,33 +1089,12 @@ export class FurtifiedRenderer {
     return off;
   }
 
-  private drawGround(
+  private drawGroundFallbackDetails(
     ctx: CanvasRenderingContext2D,
     biome: BiomeStyle,
-    state: RenderSceneState,
-    width: number,
-    height: number,
-    scale: number,
-    cx: number,
-    cy: number
+    state: RenderSceneState
   ): void {
-    const mapImg = this.mapImages[biome.theme];
-    if (mapImg && this.mapLoaded[biome.theme]) {
-      // True full-bleed 1:1 cover sizing — fills 100% of iPhone, iPad, Square, and Desktop with ZERO seams or mirroring!
-      const halfW = Math.max(cx, width - cx) / scale;
-      const halfH = Math.max(cy, height - cy) / scale;
-      const mapSize = Math.ceil(Math.max(halfW, halfH) * 2) + 12;
-      const half = mapSize / 2;
-      ctx.drawImage(mapImg, -half, -half, mapSize, mapSize);
-      return;
-    }
-
-    const cached = this.getOrBakeGroundCanvas(biome);
-    if (cached) {
-      ctx.drawImage(cached, -cached.width / 2, -cached.height / 2);
-    }
-
-    // Dynamic animated biome touches on top of cached painterly ground
+    // Dynamic animated biome touches on top of cached painterly ground (only when WebP map not yet loaded)
     if (biome.theme === 'desert') {
       // Shimmering desert oasis pond in SW quadrant
       ctx.fillStyle = '#c49a52';
@@ -859,24 +1116,17 @@ export class FurtifiedRenderer {
       ctx.lineCap = 'round';
       ctx.strokeStyle = `rgba(255, 92, 26, ${lavaPulse * 0.65})`;
       ctx.lineWidth = 9;
+      ctx.beginPath();
       for (let i = 0; i < 4; i++) {
         const a = (i * Math.PI) / 2;
-        ctx.beginPath();
         ctx.moveTo(Math.cos(a) * 60, Math.sin(a) * 60);
         ctx.lineTo(Math.cos(a + 0.08) * 145, Math.sin(a + 0.08) * 145);
         ctx.lineTo(Math.cos(a - 0.05) * 260, Math.sin(a - 0.05) * 260);
-        ctx.stroke();
       }
+      ctx.stroke();
       ctx.strokeStyle = `rgba(255, 200, 64, ${lavaPulse * 0.85})`;
       ctx.lineWidth = 3;
-      for (let i = 0; i < 4; i++) {
-        const a = (i * Math.PI) / 2;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * 60, Math.sin(a) * 60);
-        ctx.lineTo(Math.cos(a + 0.08) * 145, Math.sin(a + 0.08) * 145);
-        ctx.lineTo(Math.cos(a - 0.05) * 260, Math.sin(a - 0.05) * 260);
-        ctx.stroke();
-      }
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -950,50 +1200,69 @@ export class FurtifiedRenderer {
     width: number,
     height: number,
     biome: BiomeStyle,
-    time: number
+    time: number,
+    isAndroid: boolean
   ): void {
-    ctx.save();
-    const count = 16;
-    for (let i = 0; i < count; i++) {
-      const seed = i * 73.13 + 11.7;
-      if (biome.theme === 'meadow') {
-        // Gentle drifting sunny petals / pollen motes
-        const x = ((seed * 31 + time * (16 + (i % 4) * 5)) % (width + 40)) - 20;
-        const y = ((seed * 47 + Math.sin(time * 1.4 + i) * 26 + time * 10) % (height + 40)) - 20;
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 252, 210, 0.55)' : 'rgba(255, 210, 195, 0.5)';
-        ctx.beginPath();
-        ctx.ellipse(x, y, 3.2, 2.0, time + i, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (biome.theme === 'desert') {
-        // Fast warm drifting desert sand streaks
+    const count = isAndroid ? 8 : 16;
+    if (biome.theme === 'desert') {
+      ctx.strokeStyle = 'rgba(255, 232, 170, 0.36)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < count; i++) {
+        const seed = i * 73.13 + 11.7;
         const x = ((seed * 43 + time * (75 + (i % 5) * 18)) % (width + 80)) - 40;
         const y = ((seed * 29 + time * 14 + Math.sin(time * 2 + i) * 12) % (height + 40)) - 20;
-        ctx.strokeStyle = 'rgba(255, 232, 170, 0.36)';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.lineTo(x + 14 + (i % 3) * 6, y + 3);
-        ctx.stroke();
-      } else if (biome.theme === 'frost') {
-        // Gently falling snowflakes
+      }
+      ctx.stroke();
+      return;
+    }
+
+    if (biome.theme === 'frost') {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.beginPath();
+      for (let i = 0; i < count; i++) {
+        const seed = i * 73.13 + 11.7;
         const x = ((seed * 37 + Math.sin(time * 1.2 + i) * 22 + time * 12) % (width + 40)) - 20;
         const y = ((seed * 53 + time * (26 + (i % 4) * 8)) % (height + 40)) - 20;
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-        ctx.beginPath();
-        ctx.arc(x, y, 2.0 + (i % 3) * 0.9, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        // Rising glowing citadel embers
-        const x = ((seed * 41 + Math.sin(time * 2.1 + i) * 18) % (width + 40)) - 20;
-        const rawY = (seed * 59 - time * (32 + (i % 4) * 12)) % (height + 40);
-        const y = rawY < -20 ? rawY + height + 40 : rawY;
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 130, 40, 0.75)' : 'rgba(255, 224, 90, 0.75)';
-        ctx.beginPath();
-        ctx.arc(x, y, 1.8 + (i % 3) * 0.8, 0, Math.PI * 2);
-        ctx.fill();
+        const r = 2.0 + (i % 3) * 0.9;
+        ctx.moveTo(x + r, y);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
       }
+      ctx.fill();
+      return;
     }
-    ctx.restore();
+
+    // Batched 2-color passes for meadow pollen & citadel embers
+    for (let parity = 0; parity < 2; parity++) {
+      ctx.fillStyle =
+        biome.theme === 'meadow'
+          ? parity === 0
+            ? 'rgba(255, 252, 210, 0.55)'
+            : 'rgba(255, 210, 195, 0.5)'
+          : parity === 0
+            ? 'rgba(255, 130, 40, 0.75)'
+            : 'rgba(255, 224, 90, 0.75)';
+      ctx.beginPath();
+      for (let i = parity; i < count; i += 2) {
+        const seed = i * 73.13 + 11.7;
+        if (biome.theme === 'meadow') {
+          const x = ((seed * 31 + time * (16 + (i % 4) * 5)) % (width + 40)) - 20;
+          const y = ((seed * 47 + Math.sin(time * 1.4 + i) * 26 + time * 10) % (height + 40)) - 20;
+          ctx.moveTo(x + 3.2, y);
+          ctx.ellipse(x, y, 3.2, 2.0, time + i, 0, Math.PI * 2);
+        } else {
+          const x = ((seed * 41 + Math.sin(time * 2.1 + i) * 18) % (width + 40)) - 20;
+          const rawY = (seed * 59 - time * (32 + (i % 4) * 12)) % (height + 40);
+          const y = rawY < -20 ? rawY + height + 40 : rawY;
+          const r = 1.8 + (i % 3) * 0.8;
+          ctx.moveTo(x + r, y);
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+        }
+      }
+      ctx.fill();
+    }
   }
 
   private drawWaveAtmosphere(
@@ -1066,6 +1335,7 @@ export class FurtifiedRenderer {
       return;
     }
 
+    this.ensureOverlayStamps();
     ctx.save();
 
     // 1) Time-of-Day color wash
@@ -1074,58 +1344,48 @@ export class FurtifiedRenderer {
       ctx.fillRect(0, 0, width, height);
     }
 
-    // 2) Warm diagonal Golden Hour sunbeams sweeping from top-left
-    if (this.sunbeamAlpha >= 0.005) {
-      const grad = ctx.createLinearGradient(0, 0, width * 0.75, height * 0.75);
-      grad.addColorStop(0, `rgba(255, 224, 130, ${(this.sunbeamAlpha * 1.15).toFixed(3)})`);
-      grad.addColorStop(0.55, `rgba(255, 160, 64, ${(this.sunbeamAlpha * 0.35).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(255, 120, 40, 0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
+    // 2) Warm diagonal Golden Hour sunbeams (pre-baked stamp, zero per-frame gradient!)
+    if (this.sunbeamAlpha >= 0.005 && state.perfTier < 2 && this.sunbeamStamp) {
+      ctx.globalAlpha = Math.min(1, this.sunbeamAlpha * 1.15);
+      ctx.drawImage(this.sunbeamStamp, 0, 0, width, height);
+      ctx.globalAlpha = 1;
     }
 
-    // 3) Flickering warm Keep torchlight halo & glowing fireflies at Dusk / Night!
+    // 3) Flickering warm Keep torchlight halo (bounded stamp blit, NOT full-screen fillRect!)
     if (this.torchAlpha >= 0.005) {
       const flicker = 1 + Math.sin(state.time * 11) * 0.04 + Math.sin(state.time * 17) * 0.025;
       const haloR = Math.max(135, 185 * scale) * flicker;
-      const torchGrad = ctx.createRadialGradient(cx, cy, 12 * scale, cx, cy, haloR);
-      torchGrad.addColorStop(0, `rgba(255, 212, 110, ${(this.torchAlpha * 0.28).toFixed(3)})`);
-      torchGrad.addColorStop(0.45, `rgba(255, 152, 56, ${(this.torchAlpha * 0.14).toFixed(3)})`);
-      torchGrad.addColorStop(1, 'rgba(255, 120, 32, 0)');
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = torchGrad;
-      ctx.fillRect(0, 0, width, height);
-
-      // Gentle drifting twilight fireflies around the courtyard
-      for (let i = 0; i < 7; i++) {
-        const a = state.time * (0.32 + i * 0.09) + i * 1.45;
-        const dist = (78 + (i % 3) * 44) * scale;
-        const fx = cx + Math.cos(a) * dist;
-        const fy = cy + Math.sin(a * 1.15) * dist * 0.85;
-        const pulse = 0.4 + 0.6 * Math.abs(Math.sin(state.time * 3.5 + i * 2.1));
-        ctx.fillStyle = `rgba(255, 236, 130, ${(this.torchAlpha * pulse * 0.72).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(fx, fy, 2.6 + pulse * 1.4, 0, Math.PI * 2);
-        ctx.fill();
+      const useLighter = !state.isAndroid && state.perfTier === 0;
+      if (this.torchGlowStamp) {
+        if (useLighter) ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.min(1, this.torchAlpha * (useLighter ? 0.34 : 0.38));
+        ctx.drawImage(this.torchGlowStamp, cx - haloR, cy - haloR, haloR * 2, haloR * 2);
       }
-      ctx.globalCompositeOperation = 'source-over';
+
+      // Gentle drifting twilight fireflies around the courtyard (tier 0 only)
+      if (state.perfTier === 0) {
+        ctx.fillStyle = '#ffec82';
+        for (let i = 0; i < 7; i++) {
+          const a = state.time * (0.32 + i * 0.09) + i * 1.45;
+          const dist = (78 + (i % 3) * 44) * scale;
+          const fx = cx + Math.cos(a) * dist;
+          const fy = cy + Math.sin(a * 1.15) * dist * 0.85;
+          const pulse = 0.4 + 0.6 * Math.abs(Math.sin(state.time * 3.5 + i * 2.1));
+          ctx.globalAlpha = this.torchAlpha * pulse * 0.72;
+          ctx.beginPath();
+          ctx.arc(fx, fy, 2.6 + pulse * 1.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+      if (useLighter) ctx.globalCompositeOperation = 'source-over';
     }
 
-    // 4) Dramatic pulsing crimson-gold Siege Storm vignette on Boss Waves (5, 10, 15...)
-    if (this.bossStormAlpha >= 0.005) {
+    // 4) Dramatic pulsing crimson Siege Storm vignette on Boss Waves (pre-baked stamp!)
+    if (this.bossStormAlpha >= 0.005 && this.redVignetteStamp) {
       const pulse = 0.85 + Math.sin(state.time * 4.2) * 0.15;
-      const bg = ctx.createRadialGradient(
-        cx,
-        cy,
-        Math.min(width, height) * 0.26,
-        cx,
-        cy,
-        Math.max(width, height) * 0.72
-      );
-      bg.addColorStop(0, 'rgba(180, 24, 32, 0)');
-      bg.addColorStop(1, `rgba(148, 18, 30, ${(this.bossStormAlpha * 0.26 * pulse).toFixed(3)})`);
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, width, height);
+      ctx.globalAlpha = Math.min(1, this.bossStormAlpha * 0.26 * pulse);
+      ctx.drawImage(this.redVignetteStamp, 0, 0, width, height);
     }
 
     ctx.restore();
@@ -1154,19 +1414,23 @@ export class FurtifiedRenderer {
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 1.6;
+        ctx.beginPath();
         for (let k = 0; k < 3; k++) {
           const a = (k * Math.PI) / 3;
-          ctx.beginPath();
           ctx.moveTo(d.x - Math.cos(a) * d.radius * 0.6, d.y + 3 - Math.sin(a) * d.radius * 0.4);
           ctx.lineTo(d.x + Math.cos(a) * d.radius * 0.6, d.y + 3 + Math.sin(a) * d.radius * 0.4);
-          ctx.stroke();
         }
+        ctx.stroke();
       }
     }
     ctx.restore();
   }
 
-  private drawCorpses(ctx: CanvasRenderingContext2D, corpses: RenderCorpse[]): void {
+  private drawCorpses(
+    ctx: CanvasRenderingContext2D,
+    corpses: RenderCorpse[],
+    perfTier: 0 | 1 | 2
+  ): void {
     if (corpses.length === 0) return;
     ctx.save();
     for (let i = 0; i < corpses.length; i++) {
@@ -1182,29 +1446,35 @@ export class FurtifiedRenderer {
 
       // Simplified tumbling cartoon dog with dizzy X_X eyes!
       ctx.fillStyle = def.coatColor;
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.arc(0, 0, c.radius * 0.88, 0, Math.PI * 2);
       ctx.fill();
-      ctx.stroke();
+      if (perfTier < 2) {
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+      }
 
       ctx.fillStyle = def.muzzleColor;
       ctx.beginPath();
       ctx.ellipse(0, 4, c.radius * 0.5, c.radius * 0.34, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Comic X_X dizzy eyes
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.2;
-      const ex = c.radius * 0.3;
-      const ey = -c.radius * 0.14;
-      for (const side of [-1, 1]) {
+      // Comic X_X dizzy eyes (batched into 1 path!)
+      if (perfTier < 2) {
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.2;
+        const ex = c.radius * 0.3;
+        const ey = -c.radius * 0.14;
         ctx.beginPath();
-        ctx.moveTo(side * ex - 2.8, ey - 2.8);
-        ctx.lineTo(side * ex + 2.8, ey + 2.8);
-        ctx.moveTo(side * ex + 2.8, ey - 2.8);
-        ctx.lineTo(side * ex - 2.8, ey + 2.8);
+        ctx.moveTo(-ex - 2.8, ey - 2.8);
+        ctx.lineTo(-ex + 2.8, ey + 2.8);
+        ctx.moveTo(-ex + 2.8, ey - 2.8);
+        ctx.lineTo(-ex - 2.8, ey + 2.8);
+        ctx.moveTo(ex - 2.8, ey - 2.8);
+        ctx.lineTo(ex + 2.8, ey + 2.8);
+        ctx.moveTo(ex + 2.8, ey - 2.8);
+        ctx.lineTo(ex - 2.8, ey + 2.8);
         ctx.stroke();
       }
       ctx.restore();
@@ -1310,26 +1580,26 @@ export class FurtifiedRenderer {
   }
 
   private drawTelegraphs(ctx: CanvasRenderingContext2D, telegraphs: RenderTelegraph[]): void {
+    if (telegraphs.length === 0) return;
+    ctx.save();
+    ctx.lineWidth = 2.5;
     for (let i = 0; i < telegraphs.length; i++) {
       const t = telegraphs[i];
-      ctx.save();
       ctx.beginPath();
       ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255, 59, 68, 0.14)';
       ctx.fill();
       ctx.strokeStyle = 'rgba(255, 77, 88, 0.85)';
-      ctx.lineWidth = 2.5;
       ctx.setLineDash([6, 5]);
       ctx.stroke();
-      ctx.setLineDash([]);
 
       // Growing detonation fill
       ctx.beginPath();
       ctx.arc(t.x, t.y, Math.max(4, t.radius * t.progress), 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255, 59, 68, 0.28)';
       ctx.fill();
-      ctx.restore();
     }
+    ctx.restore();
   }
 
   private drawBiomeHazards(
@@ -1594,39 +1864,55 @@ export class FurtifiedRenderer {
     ctx.restore();
   }
 
-  private drawKeepFoundation(
-    ctx: CanvasRenderingContext2D,
+  private getOrBakeKeepCanvas(
     biome: BiomeStyle,
-    state: RenderSceneState
-  ): void {
-    const pop = 1 + state.hero.levelPop * 0.14;
-    ctx.save();
-    ctx.scale(pop, pop);
+    commanderId: CommanderId,
+    hasThorns: boolean
+  ): HTMLCanvasElement | null {
+    if (typeof document === 'undefined') return null;
+    const key = `${biome.theme}|${commanderId}|${hasThorns ? 1 : 0}`;
+    if (this.keepCanvas && this.keepKey === key) return this.keepCanvas;
+
+    const logicalSize = 112;
+    const half = logicalSize / 2;
+    const pxSize = logicalSize * 2;
+    if (!this.keepCanvas) {
+      this.keepCanvas = document.createElement('canvas');
+      this.keepCanvas.width = pxSize;
+      this.keepCanvas.height = pxSize;
+    }
+    const g = this.keepCanvas.getContext('2d');
+    if (!g) return null;
+
+    g.clearRect(0, 0, pxSize, pxSize);
+    g.save();
+    g.scale(2, 2);
+    g.translate(half, half);
 
     // Elevated 3D tower cast shadow down-right!
-    ctx.fillStyle = 'rgba(18, 22, 16, 0.34)';
-    ctx.beginPath();
-    ctx.ellipse(6, 11, 36, 31, 0, 0, Math.PI * 2);
-    ctx.fill();
+    g.fillStyle = 'rgba(18, 22, 16, 0.34)';
+    g.beginPath();
+    g.ellipse(6, 11, 36, 31, 0, 0, Math.PI * 2);
+    g.fill();
 
     // Optional Thorny Bastion spikes around the keep!
-    if (state.hero.hasThorns) {
-      ctx.fillStyle = '#cfd8e3';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2;
+    if (hasThorns) {
+      g.fillStyle = '#cfd8e3';
+      g.strokeStyle = INK;
+      g.lineWidth = 2;
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
-        ctx.save();
-        ctx.translate(Math.cos(a) * 35, Math.sin(a) * 35 + 4);
-        ctx.rotate(a);
-        ctx.beginPath();
-        ctx.moveTo(0, -4);
-        ctx.lineTo(9, 0);
-        ctx.lineTo(0, 4);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
+        g.save();
+        g.translate(Math.cos(a) * 35, Math.sin(a) * 35 + 4);
+        g.rotate(a);
+        g.beginPath();
+        g.moveTo(0, -4);
+        g.lineTo(9, 0);
+        g.lineTo(0, 4);
+        g.closePath();
+        g.fill();
+        g.stroke();
+        g.restore();
       }
     }
 
@@ -1648,7 +1934,7 @@ export class FurtifiedRenderer {
             ? '#594b66'
             : '#a8a095';
     const deckColor =
-      state.hero.commanderId === 'frostwhisker'
+      commanderId === 'frostwhisker'
         ? '#5e88b5'
         : biome.theme === 'desert'
           ? '#c97e38'
@@ -1658,61 +1944,93 @@ export class FurtifiedRenderer {
               ? '#6e473b'
               : '#b97b42';
 
-    ctx.fillStyle = wallBase;
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.arc(0, 4, 34, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    g.fillStyle = wallBase;
+    g.strokeStyle = INK;
+    g.lineWidth = 3.2;
+    g.beginPath();
+    g.arc(0, 4, 34, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
 
-    ctx.fillStyle = wallCrest;
+    g.fillStyle = wallCrest;
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.arc(Math.cos(a) * 30, Math.sin(a) * 30 + 4, 6.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      g.beginPath();
+      g.arc(Math.cos(a) * 30, Math.sin(a) * 30 + 4, 6.2, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
       if (biome.theme === 'citadel' && i % 2 === 0) {
-        // Glowing ember studs on Citadel battlements
-        ctx.fillStyle = '#ff7b29';
-        ctx.beginPath();
-        ctx.arc(Math.cos(a) * 30, Math.sin(a) * 30 + 4, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = wallCrest;
+        g.fillStyle = '#ff7b29';
+        g.beginPath();
+        g.arc(Math.cos(a) * 30, Math.sin(a) * 30 + 4, 2.2, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = wallCrest;
       }
     }
 
-    ctx.fillStyle = deckColor;
-    ctx.beginPath();
-    ctx.arc(0, 2, 24, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    g.fillStyle = deckColor;
+    g.beginPath();
+    g.arc(0, 2, 24, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
 
     // Top-left sunny rim sheen & bottom-right wall shade on Keep masonry!
-    ctx.strokeStyle = 'rgba(255, 250, 225, 0.35)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, 4, 30, Math.PI * 1.05, Math.PI * 1.55);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(18, 12, 8, 0.25)';
-    ctx.beginPath();
-    ctx.arc(0, 4, 30, Math.PI * 0.1, Math.PI * 0.6);
-    ctx.stroke();
+    g.strokeStyle = 'rgba(255, 250, 225, 0.35)';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(0, 4, 30, Math.PI * 1.05, Math.PI * 1.55);
+    g.stroke();
+    g.strokeStyle = 'rgba(18, 12, 8, 0.25)';
+    g.beginPath();
+    g.arc(0, 4, 30, Math.PI * 0.1, Math.PI * 0.6);
+    g.stroke();
 
     // Cute stacked Yarn-Ball Ammo Basket on right parapet!
-    ctx.fillStyle = '#ff7b36';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.arc(24, 10, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ffd54f';
-    ctx.beginPath();
-    ctx.arc(27, 4, 4.0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    g.fillStyle = '#ff7b36';
+    g.strokeStyle = INK;
+    g.lineWidth = 1.8;
+    g.beginPath();
+    g.arc(24, 10, 4.5, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.fillStyle = '#ffd54f';
+    g.beginPath();
+    g.arc(27, 4, 4.0, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+
+    g.strokeStyle = 'rgba(60, 32, 14, 0.35)';
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(-19, -4);
+    g.lineTo(19, -4);
+    g.moveTo(-21, 4);
+    g.lineTo(21, 4);
+    g.moveTo(-17, 12);
+    g.lineTo(17, 12);
+    g.stroke();
+
+    g.restore();
+    this.keepKey = key;
+    return this.keepCanvas;
+  }
+
+  private drawKeepFoundation(
+    ctx: CanvasRenderingContext2D,
+    biome: BiomeStyle,
+    state: RenderSceneState
+  ): void {
+    const pop = 1 + state.hero.levelPop * 0.14;
+    const hasPop = state.hero.levelPop > 0.005;
+    if (hasPop) {
+      ctx.save();
+      ctx.scale(pop, pop);
+    }
+
+    const keepImg = this.getOrBakeKeepCanvas(biome, state.hero.commanderId, state.hero.hasThorns);
+    if (keepImg) {
+      ctx.drawImage(keepImg, -56, -56, 112, 112);
+    }
 
     // Fluttering Orange Keep Pennant Flag on top-left battlement!
     const wave = Math.sin(state.time * 6.5) * 2.4;
@@ -1737,17 +2055,6 @@ export class FurtifiedRenderer {
     ctx.fill();
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(60, 32, 14, 0.35)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(-19, -4);
-    ctx.lineTo(19, -4);
-    ctx.moveTo(-21, 4);
-    ctx.lineTo(21, 4);
-    ctx.moveTo(-17, 12);
-    ctx.lineTo(17, 12);
-    ctx.stroke();
-
     const hpRatio = Math.max(0, Math.min(1, state.hero.hp / Math.max(1, state.hero.maxHp)));
     ctx.beginPath();
     ctx.arc(0, 4, 39, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2);
@@ -1762,7 +2069,9 @@ export class FurtifiedRenderer {
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    ctx.restore();
+    if (hasPop) {
+      ctx.restore();
+    }
   }
 
   private drawBatchedShadows(ctx: CanvasRenderingContext2D, state: RenderSceneState): void {
@@ -1781,7 +2090,7 @@ export class FurtifiedRenderer {
 
     for (let i = 0; i < state.dogs.length; i++) {
       const d = state.dogs[i];
-      if (d.dead) continue;
+      if (d.dead || d.burrowed) continue;
       const rx = d.radius * 0.98;
       ctx.moveTo(d.x + rx, d.y + d.radius * 0.74);
       ctx.ellipse(d.x, d.y + d.radius * 0.74, rx, rx * 0.44, 0, 0, Math.PI * 2);
@@ -1816,7 +2125,9 @@ export class FurtifiedRenderer {
     cat: RenderCat,
     time: number,
     catnipActive: boolean,
-    megaScale = 1
+    megaScale = 1,
+    useSpriteCache = false,
+    perfTier: 0 | 1 | 2 = 0
   ): void {
     const def = CAT_BY_ID[cat.catId];
     if (!def) return;
@@ -1835,7 +2146,7 @@ export class FurtifiedRenderer {
     const tilt = Math.sin(cat.walkPhase) * 0.08;
     const lunge = cat.attackAnim > 0 ? Math.sin(cat.attackAnim * Math.PI) * 7 : 0;
 
-    if (cat.tier > 0 || cat.bellBuffed) {
+    if ((cat.tier > 0 || cat.bellBuffed) && perfTier < 2) {
       ctx.beginPath();
       ctx.arc(0, 6, 17 * s, 0, Math.PI * 2);
       ctx.strokeStyle = cat.bellBuffed
@@ -1857,18 +2168,36 @@ export class FurtifiedRenderer {
     const flipX = Math.cos(cat.facing) < -0.15 ? -1 : 1;
     ctx.scale(s * flipX, s);
 
-    drawProceduralCatSprite(ctx, def, {
-      time,
-      flash: cat.hitFlash > 0,
-      catnip: catnipActive,
-      attackAnim: cat.attackAnim,
-      walkPhase: cat.walkPhase,
-    });
+    if (useSpriteCache) {
+      const variant: 'n' | 'f' | 'c' = cat.hitFlash > 0 ? 'f' : catnipActive ? 'c' : 'n';
+      const frame: 0 | 1 | 2 =
+        variant === 'n' && cat.attackAnim > 0.18 ? 2 : Math.sin(cat.walkPhase) >= 0 ? 0 : 1;
+      const sprite = this.getCatSprite(def, variant, frame);
+      if (sprite) {
+        ctx.drawImage(sprite.canvas, -sprite.ox, -sprite.oy, sprite.lw, sprite.lh);
+      } else {
+        drawProceduralCatSprite(ctx, def, {
+          time,
+          flash: cat.hitFlash > 0,
+          catnip: catnipActive,
+          attackAnim: cat.attackAnim,
+          walkPhase: cat.walkPhase,
+        });
+      }
+    } else {
+      drawProceduralCatSprite(ctx, def, {
+        time,
+        flash: cat.hitFlash > 0,
+        catnip: catnipActive,
+        attackAnim: cat.attackAnim,
+        walkPhase: cat.walkPhase,
+      });
+    }
 
     ctx.restore();
 
     // Cute Rumble-Heroes style Rally '!' comic emote bubble when rallying!
-    if ((cat.rallyPop ?? 0) > 0.02) {
+    if ((cat.rallyPop ?? 0) > 0.02 && perfTier < 2) {
       const rp = cat.rallyPop ?? 0;
       const popS = 0.75 + Math.sin(rp * Math.PI) * 0.45;
       ctx.save();
@@ -1901,12 +2230,14 @@ export class FurtifiedRenderer {
       }
       if (cat.tier > 0) {
         ctx.fillStyle = '#ffd740';
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 2;
         ctx.font = 'bold 10px Fredoka, sans-serif';
         ctx.textAlign = 'center';
         const stars = '★'.repeat(Math.min(3, cat.tier));
-        ctx.strokeText(stars, cat.x, barY - 4);
+        if (perfTier < 2) {
+          ctx.strokeStyle = INK;
+          ctx.lineWidth = 2;
+          ctx.strokeText(stars, cat.x, barY - 4);
+        }
         ctx.fillText(stars, cat.x, barY - 4);
       }
     }
@@ -1972,7 +2303,9 @@ export class FurtifiedRenderer {
     ctx: CanvasRenderingContext2D,
     dog: RenderDog,
     time: number,
-    biomeTheme: BiomeStyle['theme'] = 'meadow'
+    biomeTheme: BiomeStyle['theme'] = 'meadow',
+    useSpriteCache = false,
+    perfTier: 0 | 1 | 2 = 0
   ): void {
     const def = DOG_DEFS[dog.kind];
     const r = dog.radius;
@@ -2007,21 +2340,20 @@ export class FurtifiedRenderer {
     const squashY = 1 - dog.hitSquash * 0.18;
 
     // Golden Haste aura (Drummer buff) or Treasure Sparkle halo
-    if (dog.hasteTimer > 0 || def.isTreasure) {
-      ctx.save();
+    if ((dog.hasteTimer > 0 && perfTier < 2) || def.isTreasure) {
       ctx.beginPath();
       ctx.arc(dog.x, dog.y + 4, r + 6, 0, Math.PI * 2);
       ctx.fillStyle = def.isTreasure ? 'rgba(255, 224, 92, 0.3)' : 'rgba(255, 196, 54, 0.22)';
       ctx.fill();
-      ctx.strokeStyle = '#ffd54f';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.restore();
+      if (perfTier < 2 || def.isTreasure) {
+        ctx.strokeStyle = '#ffd54f';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
     }
 
-    // Chill aura under slowed dogs
-    if (dog.slowTimer > 0) {
-      ctx.save();
+    // Chill aura under slowed dogs (tier 0/1; tier 2 already shows chilled blue sprite!)
+    if (dog.slowTimer > 0 && perfTier < 2) {
       ctx.beginPath();
       ctx.arc(dog.x, dog.y + 4, r + 4, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(122, 232, 255, 0.28)';
@@ -2029,7 +2361,6 @@ export class FurtifiedRenderer {
       ctx.strokeStyle = '#7ae8ff';
       ctx.lineWidth = 1.8;
       ctx.stroke();
-      ctx.restore();
     }
 
     if (dog.focused) {
@@ -2053,14 +2384,34 @@ export class FurtifiedRenderer {
     ctx.rotate(tilt);
     ctx.scale(flipX * squashX, squashY);
 
-    drawProceduralDogSprite(ctx, dog.kind, r, {
-      time,
-      flash: dog.hitFlash > 0,
-      chilled: dog.slowTimer > 0 && dog.hitFlash <= 0,
-      attackAnim: dog.attackAnim,
-      walkPhase: dog.walkPhase,
-      biomeTheme,
-    });
+    if (useSpriteCache && !def.isBoss) {
+      const variant: 'n' | 'f' | 'c' =
+        dog.hitFlash > 0 ? 'f' : dog.slowTimer > 0 ? 'c' : 'n';
+      const frame: 0 | 1 | 2 =
+        variant === 'n' && dog.attackAnim > 0.15 ? 2 : Math.sin(dog.walkPhase) >= 0 ? 0 : 1;
+      const sprite = this.getDogSprite(dog.kind, r, biomeTheme, variant, frame);
+      if (sprite) {
+        ctx.drawImage(sprite.canvas, -sprite.ox, -sprite.oy, sprite.lw, sprite.lh);
+      } else {
+        drawProceduralDogSprite(ctx, dog.kind, r, {
+          time,
+          flash: dog.hitFlash > 0,
+          chilled: dog.slowTimer > 0 && dog.hitFlash <= 0,
+          attackAnim: dog.attackAnim,
+          walkPhase: dog.walkPhase,
+          biomeTheme,
+        });
+      }
+    } else {
+      drawProceduralDogSprite(ctx, dog.kind, r, {
+        time,
+        flash: dog.hitFlash > 0,
+        chilled: dog.slowTimer > 0 && dog.hitFlash <= 0,
+        attackAnim: dog.attackAnim,
+        walkPhase: dog.walkPhase,
+        biomeTheme,
+      });
+    }
 
     ctx.restore();
 
@@ -2076,35 +2427,42 @@ export class FurtifiedRenderer {
     }
   }
 
-  private drawProjectiles(ctx: CanvasRenderingContext2D, projectiles: RenderProjectile[]): void {
+  private drawProjectiles(
+    ctx: CanvasRenderingContext2D,
+    projectiles: RenderProjectile[],
+    perfTier: 0 | 1 | 2
+  ): void {
+    if (projectiles.length === 0) return;
+    ctx.save();
+    ctx.lineCap = 'round';
     for (let i = 0; i < projectiles.length; i++) {
       const p = projectiles[i];
       const angle = Math.atan2(p.vy, p.vx);
 
-      // Smooth tapered cartoon motion trail!
-      const spd = Math.hypot(p.vx, p.vy);
-      if (spd > 60) {
-        const trailLen = Math.min(26, spd * 0.068);
-        const tx = p.x - Math.cos(angle) * trailLen;
-        const ty = p.y - Math.sin(angle) * trailLen;
-        ctx.save();
-        ctx.strokeStyle =
-          p.kind === 'frost'
-            ? 'rgba(130, 238, 255, 0.55)'
-            : p.kind === 'mortar'
-              ? 'rgba(255, 165, 60, 0.5)'
-              : p.kind === 'bone'
-                ? 'rgba(255, 245, 220, 0.35)'
-                : p.kind === 'barrage'
-                  ? 'rgba(255, 213, 79, 0.6)'
-                  : 'rgba(255, 248, 225, 0.45)';
-        ctx.lineWidth = Math.max(2.5, p.radius * 0.85);
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(tx, ty);
-        ctx.lineTo(p.x, p.y);
-        ctx.stroke();
-        ctx.restore();
+      // Smooth tapered cartoon motion trail (skipped at perfTier 2 for max throughput)
+      if (perfTier < 2) {
+        const spdSq = p.vx * p.vx + p.vy * p.vy;
+        if (spdSq > 3600) {
+          const spd = Math.sqrt(spdSq);
+          const trailLen = Math.min(26, spd * 0.068);
+          const tx = p.x - (p.vx / spd) * trailLen;
+          const ty = p.y - (p.vy / spd) * trailLen;
+          ctx.strokeStyle =
+            p.kind === 'frost'
+              ? 'rgba(130, 238, 255, 0.55)'
+              : p.kind === 'mortar'
+                ? 'rgba(255, 165, 60, 0.5)'
+                : p.kind === 'bone'
+                  ? 'rgba(255, 245, 220, 0.35)'
+                  : p.kind === 'barrage'
+                    ? 'rgba(255, 213, 79, 0.6)'
+                    : 'rgba(255, 248, 225, 0.45)';
+          ctx.lineWidth = Math.max(2.5, p.radius * 0.85);
+          ctx.beginPath();
+          ctx.moveTo(tx, ty);
+          ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        }
       }
 
       ctx.save();
@@ -2113,7 +2471,6 @@ export class FurtifiedRenderer {
         ctx.rotate(angle);
         ctx.strokeStyle = INK;
         ctx.lineWidth = 4.6;
-        ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(-9, 0);
         ctx.lineTo(8, 0);
@@ -2130,9 +2487,9 @@ export class FurtifiedRenderer {
         ctx.lineTo(4, 3.8);
         ctx.closePath();
         ctx.fill();
-        ctx.stroke();
+        if (perfTier < 2) ctx.stroke();
       } else if (p.kind === 'frost') {
-        ctx.rotate(Math.atan2(p.vy, p.vx));
+        ctx.rotate(angle);
         ctx.fillStyle = '#9cf0ff';
         ctx.strokeStyle = '#1b5d99';
         ctx.lineWidth = 2;
@@ -2143,7 +2500,7 @@ export class FurtifiedRenderer {
         ctx.lineTo(0, 5);
         ctx.closePath();
         ctx.fill();
-        ctx.stroke();
+        if (perfTier < 2) ctx.stroke();
       } else if (p.kind === 'mortar') {
         ctx.rotate(p.spin);
         ctx.fillStyle = '#383d47';
@@ -2173,7 +2530,7 @@ export class FurtifiedRenderer {
         ctx.arc(7, -2.5, 2.8, 0, Math.PI * 2);
         ctx.arc(7, 2.5, 2.8, 0, Math.PI * 2);
         ctx.fill();
-        ctx.stroke();
+        if (perfTier < 2) ctx.stroke();
       } else {
         ctx.rotate(p.spin);
         ctx.fillStyle = p.color;
@@ -2183,25 +2540,28 @@ export class FurtifiedRenderer {
         ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(0, 0, p.radius * 0.65, 0.2, 2.2);
-        ctx.stroke();
+        if (perfTier < 2) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(0, 0, p.radius * 0.65, 0.2, 2.2);
+          ctx.stroke();
+        }
       }
       ctx.restore();
     }
+    ctx.restore();
   }
 
   private drawLightnings(ctx: CanvasRenderingContext2D, lightnings: RenderLightning[]): void {
+    if (lightnings.length === 0) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     for (let i = 0; i < lightnings.length; i++) {
       const l = lightnings[i];
       if (l.points.length < 2) continue;
-      const alpha = Math.max(0, l.life / l.maxLife);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
+      ctx.globalAlpha = Math.max(0, l.life / l.maxLife);
 
       ctx.strokeStyle = '#38d9ff';
       ctx.lineWidth = 5.5;
@@ -2215,15 +2575,20 @@ export class FurtifiedRenderer {
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2.2;
       ctx.stroke();
-      ctx.restore();
     }
+    ctx.restore();
   }
 
-  private drawParticles(ctx: CanvasRenderingContext2D, particles: RenderParticle[]): void {
+  private drawParticles(
+    ctx: CanvasRenderingContext2D,
+    particles: RenderParticle[],
+    perfTier: 0 | 1 | 2
+  ): void {
+    if (particles.length === 0) return;
+    ctx.save();
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];
       const t = 1 - p.life / Math.max(0.001, p.maxLife);
-      ctx.save();
       ctx.globalAlpha = Math.max(0, (p.kind === 'dust' ? 0.55 : 1) * (1 - t));
       if (p.kind === 'ring') {
         const r = p.size + (p.maxRadius ?? 50) * t;
@@ -2233,29 +2598,30 @@ export class FurtifiedRenderer {
         ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
         ctx.stroke();
       } else if (p.kind === 'slash') {
-        // Bold curved sweeping crescent blade with ink outline!
+        ctx.save();
         ctx.translate(p.x, p.y);
         ctx.rotate(p.angle ?? 0);
         const sweepR = p.size * (0.85 + t * 0.25);
         const thick = Math.max(2, 7.5 * (1 - t));
         ctx.fillStyle = p.color;
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.arc(0, 0, sweepR, -0.95, 0.95);
         ctx.arc(-thick * 0.7, 0, Math.max(2, sweepR - thick), 0.85, -0.85, true);
         ctx.closePath();
         ctx.fill();
-        ctx.stroke();
+        if (perfTier < 2) {
+          ctx.strokeStyle = INK;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+        ctx.restore();
       } else if (p.kind === 'star') {
-        // Spiky 4-point cartoon comic impact star flash!
+        ctx.save();
         ctx.translate(p.x, p.y);
         ctx.rotate((p.angle ?? 0) + t * 0.8);
         const outer = p.size * (0.75 + Math.sin(t * Math.PI) * 0.55);
         const inner = outer * 0.34;
         ctx.fillStyle = p.color;
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 1.8;
         ctx.beginPath();
         for (let k = 0; k < 8; k++) {
           const a = (k / 8) * Math.PI * 2;
@@ -2267,18 +2633,31 @@ export class FurtifiedRenderer {
         }
         ctx.closePath();
         ctx.fill();
-        ctx.stroke();
+        if (perfTier < 2) {
+          ctx.strokeStyle = INK;
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+        }
+        ctx.restore();
       } else {
         ctx.fillStyle = p.color;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, Math.max(1, p.size * (p.kind === 'dust' ? 1 + t * 0.6 : 1 - t * 0.5)), 0, Math.PI * 2);
+        ctx.arc(
+          p.x,
+          p.y,
+          Math.max(1, p.size * (p.kind === 'dust' ? 1 + t * 0.6 : 1 - t * 0.5)),
+          0,
+          Math.PI * 2
+        );
         ctx.fill();
       }
-      ctx.restore();
     }
+    ctx.restore();
   }
 
   private drawLoots(ctx: CanvasRenderingContext2D, loots: RenderLoot[], time: number): void {
+    if (loots.length === 0) return;
+    ctx.save();
     for (let i = 0; i < loots.length; i++) {
       const l = loots[i];
       const t = 1 - l.life / Math.max(0.01, l.maxLife);
@@ -2330,23 +2709,40 @@ export class FurtifiedRenderer {
       }
       ctx.restore();
     }
+    ctx.restore();
   }
 
-  private drawFloatTexts(ctx: CanvasRenderingContext2D, texts: RenderFloatText[]): void {
+  private drawFloatTexts(
+    ctx: CanvasRenderingContext2D,
+    texts: RenderFloatText[],
+    perfTier: 0 | 1 | 2
+  ): void {
+    if (texts.length === 0) return;
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3.8;
+    ctx.strokeStyle = INK;
+    let lastFont = '';
     for (let i = 0; i < texts.length; i++) {
       const f = texts[i];
       const t = 1 - f.life / Math.max(0.01, f.maxLife);
       ctx.globalAlpha = t > 0.65 ? (1 - t) / 0.35 : 1;
-      // Elastic pop-in scale for snappy, juicy combat numbers!
-      const pop = t < 0.16 ? 0.85 + Math.sin((t / 0.16) * Math.PI * 0.5) * 0.52 : Math.max(1, 1.37 - (t - 0.16) * 1.4);
-      const sz = Math.round(13 * f.scale * pop);
-      ctx.font = `700 ${sz}px Fredoka, sans-serif`;
-      ctx.lineWidth = 3.8;
-      ctx.strokeStyle = INK;
-      ctx.strokeText(f.text, f.x, f.y);
+      const pop =
+        t < 0.16
+          ? 0.85 + Math.sin((t / 0.16) * Math.PI * 0.5) * 0.52
+          : Math.max(1, 1.37 - (t - 0.16) * 1.4);
+      const font = getFloatFont(13 * f.scale * pop);
+      if (font !== lastFont) {
+        ctx.font = font;
+        lastFont = font;
+      }
+      if (perfTier >= 2) {
+        ctx.fillStyle = INK;
+        ctx.fillText(f.text, f.x + 1.2, f.y + 1.4);
+      } else {
+        ctx.strokeText(f.text, f.x, f.y);
+      }
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, f.x, f.y);
     }

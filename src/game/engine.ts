@@ -157,6 +157,19 @@ export interface HudSnapshot {
 
 const WAVE_DURATION_BASE = 20;
 const SPAWN_RADIUS = 278;
+const ANDROID_MAX_PIXELS = 600_000;
+const ANDROID_MAX_DIM = 1080;
+
+function detectAndroid(): boolean {
+  if (typeof window !== 'undefined') {
+    const cap = (window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor;
+    if (cap?.getPlatform?.() === 'android') return true;
+  }
+  if (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)) {
+    return true;
+  }
+  return false;
+}
 
 export class FurtifiedEngine {
   private canvas: HTMLCanvasElement;
@@ -164,6 +177,14 @@ export class FurtifiedEngine {
   private renderer = new FurtifiedRenderer();
   private save: SaveData;
   private onHudChange: (hud: HudSnapshot) => void;
+
+  private readonly isAndroid = detectAndroid();
+  private perfTier: 0 | 1 | 2 = 0;
+  private frameEmaMs = 16.67;
+  private perfBadSec = 0;
+  private perfGoodSec = 0;
+  private perfWarmupSec = 0;
+  private hitSetPool: Set<number>[] = [];
 
   private rafId: number | null = null;
   private lastFrameMs = 0;
@@ -316,9 +337,107 @@ export class FurtifiedEngine {
     this.activeSynergies = computeActiveSynergies(save.equippedSquad, save.unlockedSlots);
     this.onHudChange = onHudChange;
 
+    if (this.isAndroid && typeof document !== 'undefined') {
+      document.body.classList.add('platform-android');
+    }
+
     this.resize();
     this.setupTitleDemo();
     this.bindInput();
+  }
+
+  private acquireHitSet(): Set<number> {
+    const s = this.hitSetPool.pop();
+    if (s) {
+      s.clear();
+      return s;
+    }
+    return new Set<number>();
+  }
+
+  private releaseHitSet(s: Set<number>): void {
+    if (this.hitSetPool.length < 48) {
+      s.clear();
+      this.hitSetPool.push(s);
+    }
+  }
+
+  private clearProjectiles(): void {
+    for (let i = 0; i < this.projectiles.length; i++) {
+      this.releaseHitSet(this.projectiles[i].hitIds);
+    }
+    this.projectiles.length = 0;
+  }
+
+  private clearEnemyProjectiles(): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      if (this.projectiles[i].fromEnemy) {
+        this.releaseHitSet(this.projectiles[i].hitIds);
+        const last = this.projectiles.length - 1;
+        if (i !== last) this.projectiles[i] = this.projectiles[last];
+        this.projectiles.pop();
+      }
+    }
+  }
+
+  private updatePerfGovernor(rawMs: number): void {
+    // Keep desktop/iPad high quality completely untouched; govern Android WebView smoothly
+    if (!this.isAndroid) return;
+    if (rawMs <= 4 || rawMs > 180) return;
+
+    const dtSec = rawMs / 1000;
+    this.perfWarmupSec += dtSec;
+    this.frameEmaMs = this.frameEmaMs * 0.92 + rawMs * 0.08;
+    if (this.perfWarmupSec < 1.2) return;
+
+    if (this.perfTier === 0) {
+      if (this.frameEmaMs > 22) {
+        this.perfBadSec += dtSec;
+      } else {
+        this.perfBadSec = Math.max(0, this.perfBadSec - dtSec * 0.5);
+      }
+      if (this.perfBadSec >= 1.8) {
+        this.setPerfTier(1);
+      }
+    } else if (this.perfTier === 1) {
+      if (this.frameEmaMs > 28) {
+        this.perfBadSec += dtSec;
+        this.perfGoodSec = 0;
+      } else if (this.frameEmaMs < 15.5) {
+        this.perfGoodSec += dtSec;
+        this.perfBadSec = 0;
+      } else {
+        this.perfBadSec = Math.max(0, this.perfBadSec - dtSec * 0.5);
+        this.perfGoodSec = Math.max(0, this.perfGoodSec - dtSec * 0.5);
+      }
+      if (this.perfBadSec >= 1.8) {
+        this.setPerfTier(2);
+      } else if (this.perfGoodSec >= 6.0) {
+        this.setPerfTier(0);
+      }
+    } else {
+      if (this.frameEmaMs < 16.0) {
+        this.perfGoodSec += dtSec;
+      } else {
+        this.perfGoodSec = Math.max(0, this.perfGoodSec - dtSec * 0.5);
+      }
+      if (this.perfGoodSec >= 7.0) {
+        this.setPerfTier(1);
+      }
+    }
+  }
+
+  private setPerfTier(tier: 0 | 1 | 2): void {
+    if (this.perfTier === tier) return;
+    this.perfTier = tier;
+    this.perfBadSec = 0;
+    this.perfGoodSec = 0;
+    this.perfWarmupSec = 0;
+    this.frameEmaMs = 16.67;
+    if (typeof document !== 'undefined') {
+      document.body.classList.toggle('perf-low', tier >= 2);
+    }
+    this.resize();
   }
 
   public setSave(save: SaveData): void {
@@ -352,6 +471,7 @@ export class FurtifiedEngine {
 
       if (this.screen === 'playing') {
         telemetry.recordGameplayFrame(rawMs, nowMs);
+        this.updatePerfGovernor(rawMs);
       }
 
       const clampedDt = Math.min(0.055, Math.max(0.001, rawMs / 1000));
@@ -373,7 +493,11 @@ export class FurtifiedEngine {
 
       this.renderFrame();
 
-      if (this.hudDirty || nowMs - this.lastHudPushMs > 120) {
+      const hudInterval = this.isAndroid ? 160 : 120;
+      if (
+        (this.hudDirty && this.screen !== 'playing') ||
+        nowMs - this.lastHudPushMs >= hudInterval
+      ) {
         this.hudDirty = false;
         this.lastHudPushMs = nowMs;
         this.pushHud();
@@ -388,9 +512,18 @@ export class FurtifiedEngine {
     this.height = Math.max(480, Math.round(rect?.height || window.innerHeight));
     const isTouch = platformBridge.isTouchDevice();
     const rawDpr = window.devicePixelRatio || 1;
-    const targetDpr = isTouch ? Math.min(1.75, rawDpr) : Math.min(2, rawDpr);
-    const maxDim = isTouch ? 2048 : 2560;
-    const fitScale = Math.min(targetDpr, maxDim / this.width, maxDim / this.height);
+    let fitScale: number;
+    if (this.isAndroid) {
+      const baseDpr = Math.min(1.2, rawDpr);
+      const pixelFit = Math.sqrt(ANDROID_MAX_PIXELS / Math.max(1, this.width * this.height));
+      const tierScale = this.perfTier === 2 ? 0.72 : this.perfTier === 1 ? 0.84 : 1.0;
+      const baseFit = Math.min(baseDpr, ANDROID_MAX_DIM / this.width, ANDROID_MAX_DIM / this.height, pixelFit);
+      fitScale = Math.max(0.5, baseFit * tierScale);
+    } else {
+      const targetDpr = isTouch ? Math.min(1.75, rawDpr) : Math.min(2, rawDpr);
+      const maxDim = isTouch ? 2048 : 2560;
+      fitScale = Math.min(targetDpr, maxDim / this.width, maxDim / this.height);
+    }
     this.dpr = fitScale;
     this.canvas.width = Math.max(1, Math.round(this.width * fitScale));
     this.canvas.height = Math.max(1, Math.round(this.height * fitScale));
@@ -448,6 +581,10 @@ export class FurtifiedEngine {
     telemetry.markFirstInteraction('start_run');
 
     this.screen = 'playing';
+    this.perfWarmupSec = 0;
+    this.perfBadSec = 0;
+    this.perfGoodSec = 0;
+    this.frameEmaMs = 16.67;
     this.speedMult = 1;
     this.runTime = 0;
     this.wave = 1;
@@ -493,10 +630,6 @@ export class FurtifiedEngine {
     this.hitStopTimer = 0;
     this.rallyThunderCd = 0;
     this.laserDroneCd = 4.5;
-    this.laserBeam = null;
-    this.saws.length = 0;
-    this.corpses.length = 0;
-    this.decals.length = 0;
     this.tempUpgrades = {
       damage: 0,
       health: 0,
@@ -511,7 +644,7 @@ export class FurtifiedEngine {
     this.decals.length = 0;
     this.saws.length = 0;
     this.laserBeam = null;
-    this.projectiles.length = 0;
+    this.clearProjectiles();
     this.particles.length = 0;
     this.lightnings.length = 0;
     this.telegraphs.length = 0;
@@ -550,7 +683,7 @@ export class FurtifiedEngine {
     this.decals.length = 0;
     this.saws.length = 0;
     this.laserBeam = null;
-    this.projectiles.length = 0;
+    this.clearProjectiles();
     this.particles.length = 0;
     this.lightnings.length = 0;
     this.telegraphs.length = 0;
@@ -940,7 +1073,7 @@ export class FurtifiedEngine {
           knockback: 72,
           slowDur: 0,
           life: 1.1,
-          hitIds: new Set(),
+          hitIds: this.acquireHitSet(),
         });
       }
       this.spawnRing(0, 0, 18, 95, '#ffbe33', 0.35);
@@ -971,9 +1104,7 @@ export class FurtifiedEngine {
         }
       }
       // Clear enemy bone projectiles in mid-air!
-      for (let i = this.projectiles.length - 1; i >= 0; i--) {
-        if (this.projectiles[i].fromEnemy) this.projectiles.splice(i, 1);
-      }
+      this.clearEnemyProjectiles();
       this.sweepDeadDogs();
     }
 
@@ -999,11 +1130,12 @@ export class FurtifiedEngine {
       c.hp = c.maxHp;
     }
     this.telegraphs.length = 0;
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      if (this.projectiles[i].fromEnemy) this.projectiles.splice(i, 1);
-    }
+    this.clearEnemyProjectiles();
     for (const d of this.dogs) {
       if (d.dead) continue;
+      // Disarm any Corgi Sapper whose telegraph was cleared so it never soft-locks frozen on field
+      d.armingSapper = false;
+      d.fuseProgress = 0;
       const dist = Math.hypot(d.x, d.y) || 1;
       const pushDist = Math.max(dist, this.hero.range + 45);
       d.x = (d.x / dist) * pushDist;
@@ -1882,7 +2014,7 @@ export class FurtifiedEngine {
             knockback: cmd.weaponKind === 'mortar' ? 95 : 16,
             slowDur: cmd.weaponKind === 'frost' ? 2.6 : 0,
             life: 1.15,
-            hitIds: new Set(),
+            hitIds: this.acquireHitSet(),
           });
         }
 
@@ -2134,7 +2266,7 @@ export class FurtifiedEngine {
         knockback: 18,
         slowDur: 0,
         life: 1.1,
-        hitIds: new Set(),
+        hitIds: this.acquireHitSet(),
       });
       soundEngine.play('yarn');
       return;
@@ -2148,18 +2280,20 @@ export class FurtifiedEngine {
     }
 
     const angle = Math.atan2(target.y - cat.y, target.x - cat.x);
-    this.particles.push({
-      x: cat.x + Math.cos(angle) * 16,
-      y: cat.y + Math.sin(angle) * 16,
-      vx: 0,
-      vy: 0,
-      life: 0.16,
-      maxLife: 0.16,
-      size: def.trait === 'cleave' || def.trait === 'juggernaut' ? 28 : 18,
-      color: isCrit ? '#ffd740' : '#ffffff',
-      kind: 'slash',
-      angle,
-    });
+    if (this.particles.length < this.getMaxParticles()) {
+      this.particles.push({
+        x: cat.x + Math.cos(angle) * 16,
+        y: cat.y + Math.sin(angle) * 16,
+        vx: 0,
+        vy: 0,
+        life: 0.16,
+        maxLife: 0.16,
+        size: def.trait === 'cleave' || def.trait === 'juggernaut' ? 28 : 18,
+        color: isCrit ? '#ffd740' : '#ffffff',
+        kind: 'slash',
+        angle,
+      });
+    }
 
     const knock = def.trait === 'knockback' ? 115 : def.trait === 'juggernaut' ? 88 : 22;
     this.damageDog(target, dmg, isCrit, angle, knock);
@@ -2428,7 +2562,7 @@ export class FurtifiedEngine {
                 knockback: 0,
                 slowDur: 0,
                 life: 1.5,
-                hitIds: new Set(),
+                hitIds: this.acquireHitSet(),
               });
             }
           } else if (targetCat) {
@@ -2568,7 +2702,10 @@ export class FurtifiedEngine {
       p.spin += dt * 14;
 
       if (p.life <= 0) {
-        this.projectiles.splice(i, 1);
+        this.releaseHitSet(p.hitIds);
+        const last = this.projectiles.length - 1;
+        if (i !== last) this.projectiles[i] = this.projectiles[last];
+        this.projectiles.pop();
         continue;
       }
 
@@ -2586,7 +2723,12 @@ export class FurtifiedEngine {
           this.damageKeep(p.damage, null);
           hit = true;
         }
-        if (hit) this.projectiles.splice(i, 1);
+        if (hit) {
+          this.releaseHitSet(p.hitIds);
+          const last = this.projectiles.length - 1;
+          if (i !== last) this.projectiles[i] = this.projectiles[last];
+          this.projectiles.pop();
+        }
         continue;
       }
 
@@ -2644,7 +2786,10 @@ export class FurtifiedEngine {
 
           p.pierce -= 1;
           if (p.pierce <= 0) {
-            this.projectiles.splice(i, 1);
+            this.releaseHitSet(p.hitIds);
+            const last = this.projectiles.length - 1;
+            if (i !== last) this.projectiles[i] = this.projectiles[last];
+            this.projectiles.pop();
             removed = true;
             break;
           }
@@ -2671,7 +2816,8 @@ export class FurtifiedEngine {
   private triggerChainLightning(originDog: SimDog, stacks: number): void {
     const jumps = 2 + stacks;
     const dmg = Math.round(this.getHeroDamage() * (0.75 + stacks * 0.25));
-    const hit = new Set<number>([originDog.id]);
+    const hit = this.acquireHitSet();
+    hit.add(originDog.id);
     const pts: Array<{ x: number; y: number }> = [{ x: originDog.x, y: originDog.y }];
     let curX = originDog.x;
     let curY = originDog.y;
@@ -2689,6 +2835,7 @@ export class FurtifiedEngine {
       curY = next.y;
       this.damageDog(next, dmg, true, 0, 12);
     }
+    this.releaseHitSet(hit);
 
     if (pts.length >= 2) {
       this.lightnings.push({ points: pts, life: 0.22, maxLife: 0.22 });
@@ -2717,7 +2864,14 @@ export class FurtifiedEngine {
     dog.hitFlash = 1;
     dog.hitSquash = 1;
     // Spiky 4-point cartoon comic impact star flash!
-    if (this.particles.length < 70) {
+    const maxParticles = this.isAndroid
+      ? this.perfTier === 2
+        ? 16
+        : this.perfTier === 1
+          ? 28
+          : 42
+      : 70;
+    if ((isCrit || this.perfTier < 2) && this.particles.length < maxParticles) {
       this.particles.push({
         x: dog.x + (Math.random() - 0.5) * 8,
         y: dog.y + (Math.random() - 0.5) * 6,
@@ -2757,7 +2911,14 @@ export class FurtifiedEngine {
     this.spawnBurst(dog.x, dog.y, def.coatColor, def.isBoss ? 14 : 6);
 
     // Comic knockback tumble corpse with dizzy X_X eyes!
-    if (this.corpses.length > 22) this.corpses.shift();
+    const maxCorpses = this.isAndroid
+      ? this.perfTier === 2
+        ? 4
+        : this.perfTier === 1
+          ? 6
+          : 10
+      : 22;
+    if (this.corpses.length >= maxCorpses) this.corpses.shift();
     const launchA =
       Number.isFinite(hitAngle) && hitAngle !== 0 ? hitAngle : Math.atan2(dog.y, dog.x);
     const launchSpd = def.isBoss ? 75 : 135 + Math.random() * 55;
@@ -2886,6 +3047,7 @@ export class FurtifiedEngine {
     }
 
     const tunaChance = Math.min(1, def.tunaChance * (1 + this.save.permUpgrades.bonusTuna * 0.12));
+    let earnedTuna = 0;
     if (Math.random() < tunaChance) {
       const baseTuna = Math.max(
         1,
@@ -2897,6 +3059,7 @@ export class FurtifiedEngine {
         tuna = Math.max(1, Math.floor(boosted + 1e-6));
         this.crownTunaRemainder = Math.max(0, boosted - tuna);
       }
+      earnedTuna = tuna;
       this.runTunaCans += tuna;
       this.save.tunaCans += tuna;
       this.spawnMagneticLoot(dog.x - 8, dog.y - 6, 'tuna', 45, -245);
@@ -2904,11 +3067,12 @@ export class FurtifiedEngine {
     }
 
     if (def.isBoss || def.isTreasure) {
+      const displayTuna = earnedTuna || def.tunaAmount;
       this.spawnRing(dog.x, dog.y, 14, 96, '#ffd54f', 0.48);
       this.spawnFloatText(
         dog.x,
         dog.y - 32,
-        def.isTreasure ? `JACKPOT! +${def.tunaAmount} TUNA!` : `+${def.tunaAmount} TUNA!`,
+        def.isTreasure ? `JACKPOT! +${displayTuna} TUNA!` : `+${displayTuna} TUNA!`,
         '#ffd54f',
         1.35
       );
@@ -2925,7 +3089,17 @@ export class FurtifiedEngine {
     targetX: number,
     targetY: number
   ): void {
-    if (this.loots.length > 36) this.loots.shift();
+    const maxLoots = this.isAndroid
+      ? this.perfTier === 2
+        ? 10
+        : this.perfTier === 1
+          ? 14
+          : 20
+      : 36;
+    if (this.loots.length >= maxLoots) {
+      if (kind === 'fish') return;
+      this.loots.shift();
+    }
     const maxLife = kind === 'tuna' ? 1.05 : 0.85;
     this.loots.push({
       x,
@@ -3027,43 +3201,63 @@ export class FurtifiedEngine {
       const c = this.corpses[i];
       c.life -= dt;
       if (c.life <= 0) {
-        this.corpses.splice(i, 1);
+        const last = this.corpses.length - 1;
+        if (i !== last) this.corpses[i] = this.corpses[last];
+        this.corpses.pop();
       } else {
         c.x += c.vx * dt;
         c.y += c.vy * dt;
-        c.vx *= Math.pow(0.18, dt);
-        c.vy *= Math.pow(0.18, dt);
+        const damp = Math.pow(0.18, dt);
+        c.vx *= damp;
+        c.vy *= damp;
         c.rot += c.vrot * dt;
       }
     }
     for (let i = this.decals.length - 1; i >= 0; i--) {
       this.decals[i].life -= dt;
-      if (this.decals[i].life <= 0) this.decals.splice(i, 1);
+      if (this.decals[i].life <= 0) {
+        const last = this.decals.length - 1;
+        if (i !== last) this.decals[i] = this.decals[last];
+        this.decals.pop();
+      }
     }
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
-      if (p.life <= 0) this.particles.splice(i, 1);
-      else {
+      if (p.life <= 0) {
+        const last = this.particles.length - 1;
+        if (i !== last) this.particles[i] = this.particles[last];
+        this.particles.pop();
+      } else {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
       }
     }
     for (let i = this.lightnings.length - 1; i >= 0; i--) {
       this.lightnings[i].life -= dt;
-      if (this.lightnings[i].life <= 0) this.lightnings.splice(i, 1);
+      if (this.lightnings[i].life <= 0) {
+        const last = this.lightnings.length - 1;
+        if (i !== last) this.lightnings[i] = this.lightnings[last];
+        this.lightnings.pop();
+      }
     }
     for (let i = this.floatTexts.length - 1; i >= 0; i--) {
       const f = this.floatTexts[i];
       f.life -= dt;
       f.y -= 28 * dt;
-      if (f.life <= 0) this.floatTexts.splice(i, 1);
+      if (f.life <= 0) {
+        const last = this.floatTexts.length - 1;
+        if (i !== last) this.floatTexts[i] = this.floatTexts[last];
+        this.floatTexts.pop();
+      }
     }
     for (let i = this.loots.length - 1; i >= 0; i--) {
       const l = this.loots[i];
       l.life -= dt;
       if (l.life <= 0) {
-        this.loots.splice(i, 1);
+        const last = this.loots.length - 1;
+        if (i !== last) this.loots[i] = this.loots[last];
+        this.loots.pop();
         continue;
       }
       const t = 1 - l.life / l.maxLife;
@@ -3082,8 +3276,15 @@ export class FurtifiedEngine {
     }
   }
 
+  private getMaxParticles(): number {
+    if (!this.isAndroid) return 72;
+    return this.perfTier === 2 ? 16 : this.perfTier === 1 ? 28 : 42;
+  }
+
   private spawnDust(x: number, y: number): void {
-    if (this.particles.length > 65) return;
+    if (this.perfTier >= 1) return;
+    if (this.isAndroid && Math.random() < 0.5) return;
+    if (this.particles.length >= this.getMaxParticles() - 4) return;
     this.particles.push({
       x: x + (Math.random() - 0.5) * 6,
       y,
@@ -3098,7 +3299,7 @@ export class FurtifiedEngine {
   }
 
   private spawnRing(x: number, y: number, startR: number, maxR: number, color: string, dur: number): void {
-    if (this.particles.length > 68) return;
+    if (this.particles.length >= this.getMaxParticles()) return;
     this.particles.push({
       x,
       y,
@@ -3114,8 +3315,14 @@ export class FurtifiedEngine {
   }
 
   private spawnBurst(x: number, y: number, color: string, count: number): void {
-    for (let i = 0; i < count; i++) {
-      if (this.particles.length > 72) break;
+    const cap = this.getMaxParticles();
+    const n = this.isAndroid
+      ? this.perfTier >= 1
+        ? Math.max(1, Math.ceil(count * 0.45))
+        : Math.max(1, Math.ceil(count * 0.7))
+      : count;
+    for (let i = 0; i < n; i++) {
+      if (this.particles.length >= cap) break;
       const a = Math.random() * Math.PI * 2;
       const spd = 35 + Math.random() * 85;
       this.particles.push({
@@ -3133,18 +3340,36 @@ export class FurtifiedEngine {
   }
 
   private spawnDecal(x: number, y: number, radius: number, kind: 'scorch' | 'frost'): void {
-    if (this.decals.length >= 18) this.decals.shift();
+    const maxDecals = this.isAndroid
+      ? this.perfTier === 2
+        ? 4
+        : this.perfTier === 1
+          ? 6
+          : 10
+      : 18;
+    if (this.decals.length >= maxDecals) this.decals.shift();
     this.decals.push({ x, y, radius, kind, life: 6.5, maxLife: 6.5 });
   }
 
   private spawnFloatText(x: number, y: number, text: string, color: string, scale = 1): void {
-    if (this.floatTexts.length > 26) this.floatTexts.shift();
+    const maxTexts = this.isAndroid
+      ? this.perfTier === 2
+        ? 7
+        : this.perfTier === 1
+          ? 10
+          : 14
+      : 26;
+    if (this.floatTexts.length >= maxTexts) {
+      if (scale < 1.0) return;
+      this.floatTexts.shift();
+    }
     this.floatTexts.push({ x, y, text, color, life: 0.72, maxLife: 0.72, scale });
   }
 
   private renderFrame(): void {
     this.ctx.save();
-    this.ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
+    const renderScale = this.canvas.width / this.width;
+    this.ctx.setTransform(renderScale, 0, 0, this.canvas.height / this.height, 0, 0);
     const scene: RenderSceneState = {
       time: this.simTime,
       wave: this.wave,
@@ -3177,6 +3402,9 @@ export class FurtifiedEngine {
           : undefined,
       titleDemo: this.screen === 'title',
       frenzyBoostActive: this.frenzyBoostTimer > 0,
+      perfTier: this.perfTier,
+      isAndroid: this.isAndroid,
+      renderScale,
     };
     this.renderer.render(this.ctx, this.width, this.height, scene);
     this.ctx.restore();

@@ -144,6 +144,21 @@ interface PlayHudRefs {
   tierId: WorldTierId;
   relicKey: string;
   bossKey: string;
+  lastHp: string;
+  lastHpDanger: boolean;
+  lastFish: string;
+  lastTag: string;
+  lastTuna: string;
+  lastSpeed: number;
+  lastWave: number;
+  lastWavePct: number;
+  lastKills: number;
+  lastCombo: number;
+  lastFrenzySec: number;
+  lastLaserSec: number;
+  lastBossVisible: boolean;
+  lastToast: string;
+  hpStat: HTMLElement;
   hpVal: HTMLElement;
   fishVal: HTMLElement;
   tagVal: HTMLElement;
@@ -162,7 +177,7 @@ interface PlayHudRefs {
   toastEl: HTMLElement;
   keepBtns: Record<
     string,
-    { btn: HTMLButtonElement; lvl: HTMLElement; cost: HTMLElement }
+    { btn: HTMLButtonElement; lvl: HTMLElement; cost: HTMLElement; lastKey: string }
   >;
   catBtns: Array<{
     slotIndex: number;
@@ -170,10 +185,11 @@ interface PlayHudRefs {
     lvl: HTMLElement;
     stars: HTMLElement;
     cost: HTMLElement;
+    lastKey: string;
   }>;
   skillBtns: Record<
     SkillId,
-    { btn: HTMLButtonElement; cdNum: HTMLElement }
+    { btn: HTMLButtonElement; cdNum: HTMLElement; lastKey: string }
   >;
 }
 
@@ -201,6 +217,8 @@ export class FurtifiedUI {
   private toastTimer: number | null = null;
   private lastRenderSignature = '';
   private playHud: PlayHudRefs | null = null;
+  private defeatActionBusy = false;
+  private shopActionBusy = false;
 
   constructor(root: HTMLElement, engine: FurtifiedEngine, save: SaveData) {
     this.root = root;
@@ -946,6 +964,7 @@ export class FurtifiedUI {
         btn,
         lvl: btn.querySelector('[data-ref="lvl"]') as HTMLElement,
         cost: btn.querySelector('[data-ref="cost"]') as HTMLElement,
+        lastKey: '',
       };
     }
     this.root.appendChild(leftRail);
@@ -982,6 +1001,7 @@ export class FurtifiedUI {
         lvl: btn.querySelector('[data-ref="lvl"]') as HTMLElement,
         stars: btn.querySelector('[data-ref="stars"]') as HTMLElement,
         cost: btn.querySelector('[data-ref="cost"]') as HTMLElement,
+        lastKey: '',
       });
     }
     this.root.appendChild(rightRail);
@@ -1012,6 +1032,7 @@ export class FurtifiedUI {
       skillBtns[sk.id] = {
         btn,
         cdNum: btn.querySelector('[data-ref="cd"]') as HTMLElement,
+        lastKey: '',
       };
     }
     bottom.appendChild(skillBar);
@@ -1023,18 +1044,38 @@ export class FurtifiedUI {
     toastEl.style.display = 'none';
     this.root.appendChild(toastEl);
 
+    const waveFillEl = waveTrack.querySelector('[data-ref="waveFill"]') as HTMLElement;
+    waveFillEl.style.width = '100%';
+    waveFillEl.style.transformOrigin = 'left center';
+    waveFillEl.style.transform = 'scaleX(0)';
+
     this.playHud = {
       catsKey,
       tierId: hud.tierId,
       relicKey: '',
       bossKey: '',
+      lastHp: '',
+      lastHpDanger: false,
+      lastFish: '',
+      lastTag: '',
+      lastTuna: '',
+      lastSpeed: -1,
+      lastWave: -1,
+      lastWavePct: -1,
+      lastKills: -1,
+      lastCombo: -1,
+      lastFrenzySec: -1,
+      lastLaserSec: -1,
+      lastBossVisible: false,
+      lastToast: '__init__',
+      hpStat: currencies.querySelector('.bstat--hp') as HTMLElement,
       hpVal: currencies.querySelector('[data-ref="hp"]') as HTMLElement,
       fishVal: currencies.querySelector('[data-ref="fish"]') as HTMLElement,
       tagVal: currencies.querySelector('[data-ref="tag"]') as HTMLElement,
       tunaVal: currencies.querySelector('[data-ref="tuna"]') as HTMLElement,
       spdBtn,
       waveNum: waveTrack.querySelector('[data-ref="waveNum"]') as HTMLElement,
-      waveFill: waveTrack.querySelector('[data-ref="waveFill"]') as HTMLElement,
+      waveFill: waveFillEl,
       waveKills: waveTrack.querySelector('[data-ref="waveKills"]') as HTMLElement,
       comboPill: waveTrack.querySelector('[data-ref="combo"]') as HTMLElement,
       frenzyPill: waveTrack.querySelector('[data-ref="frenzy"]') as HTMLElement,
@@ -1054,49 +1095,97 @@ export class FurtifiedUI {
     const r = this.playHud;
     if (!r) return;
 
-    r.hpVal.textContent = `${hud.heroHp}/${hud.heroMaxHp}`;
-    r.fishVal.textContent = String(hud.fishBones);
-    r.tagVal.textContent = String(this.save.dogTags);
-    r.tunaVal.textContent = String(this.save.tunaCans);
-
-    r.spdBtn.textContent = `${hud.speedMult}×`;
-    r.spdBtn.classList.toggle('active', hud.speedMult === 2);
-
-    r.waveNum.textContent = t('wave', { n: hud.wave });
-    r.waveFill.style.width = `${Math.round(hud.waveProgress * 100)}%`;
-    r.waveKills.textContent = String(hud.kills);
-
-    if (hud.comboCount >= 5) {
-      r.comboPill.style.display = '';
-      r.comboPill.textContent = `×${hud.comboCount}`;
-    } else {
-      r.comboPill.style.display = 'none';
+    const hpStr = `${hud.heroHp}/${hud.heroMaxHp}`;
+    if (hpStr !== r.lastHp) {
+      r.lastHp = hpStr;
+      r.hpVal.textContent = hpStr;
+    }
+    const hpDanger = hud.heroMaxHp > 0 && hud.heroHp / hud.heroMaxHp <= 0.32;
+    if (hpDanger !== r.lastHpDanger) {
+      r.lastHpDanger = hpDanger;
+      r.hpStat.classList.toggle('is-danger', hpDanger);
+    }
+    const fishStr = String(hud.fishBones);
+    if (fishStr !== r.lastFish) {
+      r.lastFish = fishStr;
+      r.fishVal.textContent = fishStr;
+    }
+    const tagStr = String(this.save.dogTags);
+    if (tagStr !== r.lastTag) {
+      r.lastTag = tagStr;
+      r.tagVal.textContent = tagStr;
+    }
+    const tunaStr = String(this.save.tunaCans);
+    if (tunaStr !== r.lastTuna) {
+      r.lastTuna = tunaStr;
+      r.tunaVal.textContent = tunaStr;
     }
 
-    if (hud.frenzyBoostRemaining > 0) {
-      r.frenzyPill.style.display = '';
-      r.frenzyPill.textContent = `2× ${Math.ceil(hud.frenzyBoostRemaining)}s`;
-    } else {
-      r.frenzyPill.style.display = 'none';
+    if (hud.speedMult !== r.lastSpeed) {
+      r.lastSpeed = hud.speedMult;
+      r.spdBtn.textContent = `${hud.speedMult}×`;
+      r.spdBtn.classList.toggle('active', hud.speedMult === 2);
     }
 
-    if (hud.laserRemaining > 0) {
-      r.laserBanner.style.display = '';
-      r.laserBanner.textContent = t('laserShort', { s: Math.ceil(hud.laserRemaining) });
-    } else {
-      r.laserBanner.style.display = 'none';
+    if (hud.wave !== r.lastWave) {
+      r.lastWave = hud.wave;
+      r.waveNum.textContent = t('wave', { n: hud.wave });
+    }
+    const wavePct = Math.round(hud.waveProgress * 100);
+    if (wavePct !== r.lastWavePct) {
+      r.lastWavePct = wavePct;
+      r.waveFill.style.transform = `scaleX(${wavePct / 100})`;
+    }
+    if (hud.kills !== r.lastKills) {
+      r.lastKills = hud.kills;
+      r.waveKills.textContent = String(hud.kills);
     }
 
-    if (hud.bossBannerTimer > 0) {
-      r.bossBanner.style.display = '';
+    const comboVal = hud.comboCount >= 5 ? hud.comboCount : 0;
+    if (comboVal !== r.lastCombo) {
+      r.lastCombo = comboVal;
+      if (comboVal > 0) {
+        r.comboPill.style.display = '';
+        r.comboPill.textContent = `×${comboVal}`;
+      } else {
+        r.comboPill.style.display = 'none';
+      }
+    }
+
+    const frenzySec = hud.frenzyBoostRemaining > 0 ? Math.ceil(hud.frenzyBoostRemaining) : 0;
+    if (frenzySec !== r.lastFrenzySec) {
+      r.lastFrenzySec = frenzySec;
+      if (frenzySec > 0) {
+        r.frenzyPill.style.display = '';
+        r.frenzyPill.textContent = `2× ${frenzySec}s`;
+      } else {
+        r.frenzyPill.style.display = 'none';
+      }
+    }
+
+    const laserSec = hud.laserRemaining > 0 ? Math.ceil(hud.laserRemaining) : 0;
+    if (laserSec !== r.lastLaserSec) {
+      r.lastLaserSec = laserSec;
+      if (laserSec > 0) {
+        r.laserBanner.style.display = '';
+        r.laserBanner.textContent = t('laserShort', { s: laserSec });
+      } else {
+        r.laserBanner.style.display = 'none';
+      }
+    }
+
+    const bossVisible = hud.bossBannerTimer > 0;
+    if (bossVisible !== r.lastBossVisible) {
+      r.lastBossVisible = bossVisible;
+      r.bossBanner.style.display = bossVisible ? '' : 'none';
+    }
+    if (bossVisible) {
       const bKey = `${hud.bossKind}:${hud.bossName}`;
       if (r.bossKey !== bKey) {
         r.bossKey = bKey;
         r.bossImg.src = getDogPortraitDataUrl(hud.bossKind);
         r.bossName.textContent = hud.bossName;
       }
-    } else {
-      r.bossBanner.style.display = 'none';
     }
 
     const relicEntries = Object.entries(hud.relicStacks).filter(([, v]) => (v || 0) > 0);
@@ -1123,7 +1212,7 @@ export class FurtifiedUI {
       r.relicStrip.style.display = html ? '' : 'none';
     }
 
-    // Left Rail Keep Upgrades (in-place!)
+    // Left Rail Keep Upgrades (dirty-checked in-place!)
     for (const m of UPGRADE_META) {
       if (!m.inRun) continue;
       const ref = r.keepBtns[m.key];
@@ -1133,41 +1222,62 @@ export class FurtifiedUI {
       const permLvl = this.save.permUpgrades[m.key];
       const cost = getTempUpgradeCost(m.key, tempLvl, permLvl);
       const canAfford = hud.fishBones >= cost;
-      ref.btn.classList.toggle('affordable', canAfford);
-      ref.btn.classList.toggle('disabled', !canAfford);
-      ref.lvl.textContent = String(permLvl + tempLvl + 1);
-      ref.cost.textContent = String(cost);
+      const lvlNum = permLvl + tempLvl + 1;
+      const key = `${canAfford ? 1 : 0}|${lvlNum}|${cost}`;
+      if (key !== ref.lastKey) {
+        ref.lastKey = key;
+        ref.btn.classList.toggle('affordable', canAfford);
+        ref.btn.classList.toggle('disabled', !canAfford);
+        ref.lvl.textContent = String(lvlNum);
+        ref.cost.textContent = String(cost);
+      }
     }
 
-    // Right Rail Squad Upgrades (in-place!)
+    // Right Rail Squad Upgrades (dirty-checked in-place!)
     for (const ref of r.catBtns) {
       const c = hud.cats.find((x) => x.slotIndex === ref.slotIndex);
       if (!c) continue;
       const canAfford = hud.fishBones >= c.tempUpgradeCost;
-      ref.btn.classList.toggle('affordable', canAfford);
-      ref.btn.classList.toggle('disabled', !canAfford);
-      ref.btn.classList.toggle('is-ko', !c.alive);
-      ref.lvl.textContent = c.alive ? String(c.permLevel + c.tempLevel) : `${Math.ceil(c.respawnTimer)}s`;
-      ref.stars.textContent = c.tier > 0 ? '★'.repeat(c.tier) : '';
-      ref.cost.textContent = String(c.tempUpgradeCost);
+      const lvlStr = c.alive ? String(c.permLevel + c.tempLevel) : `${Math.ceil(c.respawnTimer)}s`;
+      const key = `${canAfford ? 1 : 0}|${c.alive ? 1 : 0}|${lvlStr}|${c.tier}|${c.tempUpgradeCost}`;
+      if (key !== ref.lastKey) {
+        ref.lastKey = key;
+        ref.btn.classList.toggle('affordable', canAfford);
+        ref.btn.classList.toggle('disabled', !canAfford);
+        ref.btn.classList.toggle('is-ko', !c.alive);
+        ref.lvl.textContent = lvlStr;
+        ref.stars.textContent = c.tier > 0 ? '★'.repeat(c.tier) : '';
+        ref.cost.textContent = String(c.tempUpgradeCost);
+      }
     }
 
-    // Bottom Skills (in-place!)
+    // Bottom Skills (dirty-checked in-place!)
+    const roarUrgent = hud.heroMaxHp > 0 && hud.heroHp / hud.heroMaxHp <= 0.4;
     for (const sk of SKILLS) {
       const ref = r.skillBtns[sk.id];
       const cd = hud.skillCooldowns[sk.id];
       const ready = cd <= 0;
-      ref.btn.classList.toggle('ready', ready);
-      ref.btn.classList.toggle('cooling', !ready);
-      ref.cdNum.textContent = ready ? '' : String(Math.ceil(cd));
+      const urgent = sk.id === 'roar' && ready && roarUrgent;
+      const cdStr = ready ? '' : String(Math.ceil(cd));
+      const key = `${ready ? 1 : 0}|${urgent ? 1 : 0}|${cdStr}`;
+      if (key !== ref.lastKey) {
+        ref.lastKey = key;
+        ref.btn.classList.toggle('ready', ready);
+        ref.btn.classList.toggle('cooling', !ready);
+        ref.btn.classList.toggle('is-urgent', urgent);
+        ref.cdNum.textContent = cdStr;
+      }
     }
 
     const activeToast = this.toastText || hud.missionToast;
-    if (activeToast) {
-      r.toastEl.style.display = '';
-      r.toastEl.textContent = activeToast;
-    } else {
-      r.toastEl.style.display = 'none';
+    if (activeToast !== r.lastToast) {
+      r.lastToast = activeToast;
+      if (activeToast) {
+        r.toastEl.style.display = '';
+        r.toastEl.textContent = activeToast;
+      } else {
+        r.toastEl.style.display = 'none';
+      }
     }
   }
 
@@ -2304,6 +2414,7 @@ export class FurtifiedUI {
       adBtn.innerHTML =
         remaining > 0 ? `${ico('ad', 15)} +15 (${remaining}/${FREE_TUNA_DAILY_CAP})` : `0/${FREE_TUNA_DAILY_CAP}`;
       adBtn.onclick = async () => {
+        if (this.shopActionBusy) return;
         const today = getTodayKey();
         const used = this.save.freeTunaAdDate === today ? this.save.freeTunaAdCount : 0;
         if (used >= FREE_TUNA_DAILY_CAP) {
@@ -2311,17 +2422,24 @@ export class FurtifiedUI {
           this.forceRender();
           return;
         }
-        const ok = await platformBridge.showRewarded('free_tuna');
-        if (ok) {
-          this.save.freeTunaAdDate = today;
-          this.save.freeTunaAdCount = used + 1;
-          this.save.tunaCans += 15;
-          scheduleSave(this.save, true);
-          soundEngine.play('adopt');
-          platformBridge.haptic('success', this.save.hapticsEnabled);
-          this.showToast(t('toastFreeTuna'));
-        } else {
-          this.showToast(t('adNotReady'));
+        this.shopActionBusy = true;
+        adBtn.disabled = true;
+        try {
+          const ok = await platformBridge.showRewarded('free_tuna');
+          if (ok) {
+            this.save.freeTunaAdDate = today;
+            this.save.freeTunaAdCount = used + 1;
+            this.save.tunaCans += 15;
+            scheduleSave(this.save, true);
+            soundEngine.play('adopt');
+            platformBridge.haptic('success', this.save.hapticsEnabled);
+            this.showToast(t('toastFreeTuna'));
+          } else {
+            this.showToast(t('adNotReady'));
+          }
+        } finally {
+          this.shopActionBusy = false;
+          this.forceRender();
         }
       };
       freeRow.appendChild(adBtn);
@@ -2344,9 +2462,17 @@ export class FurtifiedUI {
       frenzyBtn.innerHTML = activeFrenzy ? t('active') : `${ico('ad', 15)} ${t('boost')}`;
       frenzyBtn.disabled = activeFrenzy;
       frenzyBtn.onclick = async () => {
-        const ok = await this.engine.activateFrenzyBoost();
-        if (ok) this.showToast(t('toastFrenzyActive'));
-        else this.showToast(t('adNotReady'));
+        if (this.shopActionBusy) return;
+        this.shopActionBusy = true;
+        frenzyBtn.disabled = true;
+        try {
+          const ok = await this.engine.activateFrenzyBoost();
+          if (ok) this.showToast(t('toastFrenzyActive'));
+          else this.showToast(t('adNotReady'));
+        } finally {
+          this.shopActionBusy = false;
+          this.forceRender();
+        }
       };
       frenzyRow.appendChild(frenzyBtn);
       body.appendChild(frenzyRow);
@@ -2399,26 +2525,34 @@ export class FurtifiedUI {
       restoreBtn.className = 'btn-blue btn-full';
       restoreBtn.textContent = t('restorePurchases');
       restoreBtn.onclick = async () => {
-        const ids = await platformBridge.restorePurchases();
-        let restored = false;
-        if (ids.includes(IAP_ID_REMOVE_ADS)) {
-          if (!this.save.adsRemoved) {
-            this.save.adsRemoved = true;
+        if (this.shopActionBusy) return;
+        this.shopActionBusy = true;
+        restoreBtn.disabled = true;
+        try {
+          const ids = await platformBridge.restorePurchases();
+          let restored = false;
+          if (ids.includes(IAP_ID_REMOVE_ADS)) {
+            if (!this.save.adsRemoved) {
+              this.save.adsRemoved = true;
+            }
+            restored = true;
           }
-          restored = true;
-        }
-        if (ids.includes(IAP_ID_STARTER)) {
-          // Restore permanent +10% Starter Crown passive cleanly without double-granting one-time currency!
-          this.save.starterPackBought = true;
-          this.save.starterCrownOwned = true;
-          restored = true;
-        }
-        if (restored) {
-          scheduleSave(this.save, true);
-          this.showToast(t('purchasesRestored'));
-          this.forceRender();
-        } else {
-          this.showToast(t('noPurchasesFound'));
+          if (ids.includes(IAP_ID_STARTER)) {
+            // Restore permanent +10% Starter Crown passive cleanly without double-granting one-time currency!
+            this.save.starterPackBought = true;
+            this.save.starterCrownOwned = true;
+            restored = true;
+          }
+          if (restored) {
+            scheduleSave(this.save, true);
+            this.showToast(t('purchasesRestored'));
+            this.forceRender();
+          } else {
+            this.showToast(t('noPurchasesFound'));
+          }
+        } finally {
+          this.shopActionBusy = false;
+          restoreBtn.disabled = false;
         }
       };
       body.appendChild(restoreBtn);
@@ -2698,14 +2832,27 @@ export class FurtifiedUI {
     `;
     const body = card.querySelector('.modal-body')!;
 
+    const runDefeatAction = async (btn: HTMLButtonElement, fn: () => Promise<void>) => {
+      if (this.defeatActionBusy) return;
+      this.defeatActionBusy = true;
+      btn.disabled = true;
+      try {
+        await fn();
+      } finally {
+        this.defeatActionBusy = false;
+        btn.disabled = false;
+      }
+    };
+
     if (hud.reviveAvailable && platformBridge.isRewardedSupported()) {
       const revBtn = document.createElement('button');
       revBtn.className = 'btn-gold btn-full';
       revBtn.innerHTML = `${ico('heart', 22)} +65% ${ico('ad', 20)}`;
-      revBtn.onclick = async () => {
-        const ok = await this.engine.tryReviveWithAd();
-        if (!ok) this.showToast(t('adNotReady'));
-      };
+      revBtn.onclick = () =>
+        void runDefeatAction(revBtn, async () => {
+          const ok = await this.engine.tryReviveWithAd();
+          if (!ok) this.showToast(t('adNotReady'));
+        });
       body.appendChild(revBtn);
     }
 
@@ -2713,10 +2860,11 @@ export class FurtifiedUI {
       const dblBtn = document.createElement('button');
       dblBtn.className = 'btn-blue btn-full';
       dblBtn.innerHTML = `${ico('ad', 20)} 2× ${ico('tag', 18)} ${ico('tuna', 18)}`;
-      dblBtn.onclick = async () => {
-        const ok = await this.engine.tryDoubleRunLoot();
-        if (!ok) this.showToast(t('adNotReady'));
-      };
+      dblBtn.onclick = () =>
+        void runDefeatAction(dblBtn, async () => {
+          const ok = await this.engine.tryDoubleRunLoot();
+          if (!ok) this.showToast(t('adNotReady'));
+        });
       body.appendChild(dblBtn);
     }
 
@@ -2728,7 +2876,8 @@ export class FurtifiedUI {
     hubBtn.title = 'Camp';
     hubBtn.setAttribute('aria-label', 'Camp');
     hubBtn.innerHTML = ico('home', 26);
-    hubBtn.onclick = () => void this.engine.finalizeDefeatAndExit('camp');
+    hubBtn.onclick = () =>
+      void runDefeatAction(hubBtn, () => this.engine.finalizeDefeatAndExit('camp'));
     row.appendChild(hubBtn);
 
     const retryBtn = document.createElement('button');
@@ -2736,7 +2885,8 @@ export class FurtifiedUI {
     retryBtn.title = 'Play Again';
     retryBtn.setAttribute('aria-label', 'Play Again');
     retryBtn.innerHTML = `${ico('replay', 26)}`;
-    retryBtn.onclick = () => void this.engine.finalizeDefeatAndExit('retry');
+    retryBtn.onclick = () =>
+      void runDefeatAction(retryBtn, () => this.engine.finalizeDefeatAndExit('retry'));
     row.appendChild(retryBtn);
 
     body.appendChild(row);
