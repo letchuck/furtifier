@@ -22,6 +22,12 @@ import {
 } from './types';
 import { IkemotoStudioSplash } from './studioSplash';
 import { SupabaseTelemetryClient } from './supabaseTelemetry';
+import {
+  closeCrossPromoShelf,
+  initCrossPromo,
+  isCrossPromoModalOpen,
+  mountFloatingCrossPromoPill,
+} from '../crossPromo';
 
 /**
  * Battle-tested Capacitor 9 iOS Platform Adapter.
@@ -60,6 +66,8 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
   private billingListenerBound = false;
   private priceMap = new Map<string, string>();
   private splashActive = false;
+  private gameplayActive = false;
+  private crossPromoMounted = false;
   private studioSplash = new IkemotoStudioSplash();
   private telemetryClient: SupabaseTelemetryClient | null = null;
   // Full launch warmup grace window so players never see an interstitial right after opening the app
@@ -182,6 +190,10 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
 
       if (this.isAndroid) {
         App.addListener('backButton', () => {
+          if (isCrossPromoModalOpen()) {
+            closeCrossPromoShelf();
+            return;
+          }
           if (this.backButtonHandler && this.backButtonHandler()) {
             return;
           }
@@ -410,6 +422,27 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
       void this.studioSplash.markGameReady().finally(() => {
         this.splashActive = false;
         this.setPausedAndAudio(false, true);
+        if (!this.crossPromoMounted) {
+          this.crossPromoMounted = true;
+          initCrossPromo({
+            sourceAppId: 'furtified',
+            getLanguage: () => this.getLanguage(),
+            onTrack: (ev, props) => this.telemetryClient?.track(ev, props),
+            onOpen: () => this.setPausedAndAudio(true, false),
+            onClose: () => this.setPausedAndAudio(false, true),
+          });
+          mountFloatingCrossPromoPill({
+            isVisible: () =>
+              !this.splashActive &&
+              !this.gameplayActive &&
+              !this.platformPaused &&
+              !this.rewardedBusy &&
+              !this.billingBusy,
+            corner: 'bottom-left',
+            offsetX: 12,
+            offsetY: 12,
+          });
+        }
         // Delay ATT + AdMob + StoreKit/Play Billing init until after the studio splash clears & first game screen is active
         window.setTimeout(() => {
           void this.initAdMob();
@@ -423,11 +456,23 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     }
   }
 
-  sendLifecycle(_msg: LifecycleMessage, _params?: Record<string, string>): void {
+  sendLifecycle(msg: LifecycleMessage, _params?: Record<string, string>): void {
+    if (msg === 'level_started') this.gameplayActive = true;
+    else if (msg === 'level_completed' || msg === 'level_failed') this.gameplayActive = false;
     // Lifecycle milestones are already sent as structured events via sendAnalytics()
   }
 
   sendAnalytics(eventName: string, data?: Record<string, string | number | boolean>): void {
+    if (eventName === 'level_started' || eventName === 'run_started' || eventName === 'dive_started') {
+      this.gameplayActive = true;
+    } else if (
+      eventName === 'level_completed' ||
+      eventName === 'level_failed' ||
+      eventName === 'run_ended' ||
+      eventName === 'dive_completed'
+    ) {
+      this.gameplayActive = false;
+    }
     this.telemetryClient?.track(eventName, data);
   }
 
