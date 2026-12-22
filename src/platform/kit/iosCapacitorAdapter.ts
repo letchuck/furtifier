@@ -10,7 +10,7 @@ import {
   InterstitialAdPluginEvents,
   RewardAdPluginEvents,
 } from '@capacitor-community/admob';
-import { NativePurchases, PURCHASE_TYPE } from '@capgo/native-purchases';
+import { NativePurchases, PURCHASE_TYPE, Transaction } from '@capgo/native-purchases';
 import {
   BillingProductInput,
   BillingPurchaseResult,
@@ -62,6 +62,8 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
   private rewardedLoaded = false;
   private rewardedBusy = false;
   private billingInitialized = false;
+  private billingLoading = false;
+  private billingLastAttemptAt = 0;
   private billingBusy = false;
   private billingListenerBound = false;
   private priceMap = new Map<string, string>();
@@ -612,32 +614,38 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     }
   }
 
-  private isPurchasedState(purchaseState?: string): boolean {
-    return (
-      !this.isAndroid ||
-      !purchaseState ||
-      purchaseState === '1' ||
-      purchaseState === 'PURCHASED'
-    );
+  private isValidPurchasedTransaction(tx: Transaction | null | undefined): tx is Transaction {
+    if (!tx?.productIdentifier) return false;
+    if (tx.verificationError || tx.revocationDate) return false;
+    if (!this.isAndroid && tx.isActive === false) return false;
+    if (this.isAndroid && tx.purchaseState !== undefined && tx.purchaseState !== '1') return false;
+    return true;
   }
 
-  private async initBilling(): Promise<void> {
-    if (!this.isNative) return;
-    if (this.billingInitialized && this.priceMap.size > 0) return;
+  private async initBilling(force = false): Promise<boolean> {
+    if (!this.isNative || this.billingLoading) return false;
     const products = this.config.billingProducts ?? [];
-    if (products.length === 0) return;
+    if (products.length === 0) return false;
+    if (this.billingInitialized && this.priceMap.size >= products.length && !force) return false;
+    const now = Date.now();
+    if (!force && now - this.billingLastAttemptAt < 4000) return false;
 
+    this.billingLoading = true;
+    this.billingLastAttemptAt = now;
+    const prevCount = this.priceMap.size;
     try {
       const { isBillingSupported } = await NativePurchases.isBillingSupported();
-      if (!isBillingSupported) return;
+      if (!isBillingSupported) return false;
 
       if (!this.billingListenerBound && typeof NativePurchases.addListener === 'function') {
         this.billingListenerBound = true;
-        void NativePurchases.addListener('transactionUpdated', (tx) => {
-          if (!tx?.productIdentifier || tx.verificationError) return;
-          if (!this.isPurchasedState(tx.purchaseState)) return;
+        void NativePurchases.addListener('transactionUpdated', (tx: Transaction) => {
+          if (!this.isValidPurchasedTransaction(tx)) return;
           for (const cb of this.transactionUpdatedListeners) {
-            cb(tx.productIdentifier, tx.transactionId);
+            cb(tx.productIdentifier, tx.transactionId || tx.purchaseToken);
+          }
+          if (!this.isAndroid && tx.needsFinish && tx.transactionId) {
+            void NativePurchases.finishTransaction({ transactionId: tx.transactionId }).catch(() => {});
           }
         }).catch(() => {});
       }
@@ -654,9 +662,27 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
       if (this.priceMap.size > 0) {
         this.billingInitialized = true;
       }
-    } catch {
+      if (prevCount === 0) {
+        this.telemetryClient?.track('iap_catalog_loaded', {
+          loaded_count: this.priceMap.size,
+          expected_count: products.length,
+        });
+      }
+      return this.priceMap.size > prevCount;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.telemetryClient?.track('iap_catalog_failed', { error: msg.slice(0, 120) });
       // Fall back to configured fallbackPrice strings cleanly and retry if user reconnects
+      return false;
+    } finally {
+      this.billingLoading = false;
     }
+  }
+
+  async refreshBillingProducts(): Promise<boolean> {
+    const expected = this.config.billingProducts?.length ?? 0;
+    if (!this.isNative || (expected > 0 && this.priceMap.size >= expected)) return false;
+    return this.initBilling(true);
   }
 
   isBillingSupported(): boolean {
@@ -685,8 +711,9 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     this.billingBusy = true;
     this.setPausedAndAudio(true, false);
     try {
-      if (!this.billingInitialized) {
-        await this.initBilling();
+      const expected = this.config.billingProducts?.length ?? 0;
+      if (!this.billingInitialized || this.priceMap.size < expected) {
+        await this.initBilling(true);
       }
       const tx = await NativePurchases.purchaseProduct({
         productIdentifier: product.id,
@@ -699,24 +726,36 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
             }
           : {}),
       });
-      if (this.isAndroid && tx?.purchaseState && !this.isPurchasedState(tx.purchaseState)) {
-        const pending = tx.purchaseState === '0' || tx.purchaseState === 'PENDING';
-        this.telemetryClient?.track(pending ? 'iap_purchase_pending' : 'iap_purchase_failed', {
+      if (tx?.verificationError) {
+        this.telemetryClient?.track('iap_purchase_failed', {
           product_id: product.id,
+          error_code: 'verification_failed',
+          error: tx.verificationError.slice(0, 140),
         });
+        return { success: false, error: tx.verificationError };
+      }
+      if (this.isAndroid && tx?.purchaseState === '0') {
+        this.telemetryClient?.track('iap_purchase_pending', { product_id: product.id });
         return {
           success: false,
-          pending,
-          error: pending ? 'Purchase pending approval' : 'Purchase not completed',
+          pending: true,
+          error: 'Purchase pending approval',
         };
       }
-      const ok = Boolean(tx?.transactionId);
+      const androidStateOk =
+        !this.isAndroid || tx?.purchaseState === undefined || tx.purchaseState === '1';
+      const iosStateOk = this.isAndroid || tx?.isActive !== false;
+      const txId = tx?.transactionId || tx?.purchaseToken || '';
+      const ok = Boolean(txId && androidStateOk && iosStateOk);
       if (ok) {
+        if (!this.isAndroid && tx?.needsFinish && tx.transactionId) {
+          await NativePurchases.finishTransaction({ transactionId: tx.transactionId }).catch(() => {});
+        }
         this.telemetryClient?.track('iap_purchase_success', { product_id: product.id });
       }
       return {
         success: ok,
-        transactionId: tx?.transactionId,
+        transactionId: txId || undefined,
       };
     } catch (err) {
       const code =
@@ -727,16 +766,18 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
       const cancelled = code === 'USER_CANCELED' || /cancel/i.test(msg);
       const pending = code === 'PURCHASE_PENDING' || /pending/i.test(msg);
       const alreadyOwned = code === 'ITEM_ALREADY_OWNED' || /already.?owned/i.test(msg);
-      this.telemetryClient?.track(
-        cancelled
-          ? 'iap_purchase_cancelled'
-          : pending
-            ? 'iap_purchase_pending'
-            : alreadyOwned
-              ? 'iap_already_owned'
-              : 'iap_purchase_failed',
-        { product_id: product.id }
-      );
+      const evName = cancelled
+        ? 'iap_purchase_cancelled'
+        : pending
+          ? 'iap_purchase_pending'
+          : alreadyOwned
+            ? 'iap_already_owned'
+            : 'iap_purchase_failed';
+      this.telemetryClient?.track(evName, {
+        product_id: product.id,
+        error_code: code || 'unknown',
+        ...(evName === 'iap_purchase_failed' ? { error: msg.slice(0, 140) } : {}),
+      });
       return {
         success: false,
         cancelled,
@@ -755,13 +796,14 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     this.setPausedAndAudio(true, false);
     try {
       await NativePurchases.restorePurchases();
-      const { purchases } = await NativePurchases.getPurchases({
-        productType: PURCHASE_TYPE.INAPP,
-        onlyCurrentEntitlements: true,
-      });
+      const { purchases } = await NativePurchases.getPurchases(
+        this.isAndroid
+          ? { productType: PURCHASE_TYPE.INAPP }
+          : { productType: PURCHASE_TYPE.INAPP, onlyCurrentEntitlements: true }
+      );
       const activeIds: string[] = [];
       for (const tx of purchases ?? []) {
-        if (!this.isPurchasedState(tx.purchaseState)) continue;
+        if (!this.isValidPurchasedTransaction(tx)) continue;
         const id = tx.productIdentifier;
         if (id && !activeIds.includes(id)) {
           activeIds.push(id);
@@ -769,7 +811,9 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
       }
       this.telemetryClient?.track('iap_restore', { restored_count: activeIds.length });
       return activeIds;
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.telemetryClient?.track('iap_restore_failed', { error: msg.slice(0, 120) });
       return [];
     } finally {
       this.setPausedAndAudio(false, true);
