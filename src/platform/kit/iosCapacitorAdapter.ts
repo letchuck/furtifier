@@ -61,6 +61,15 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
   private interstitialLoaded = false;
   private rewardedLoaded = false;
   private rewardedBusy = false;
+  private interstitialPreloadPromise: Promise<boolean> | null = null;
+  private rewardedPreloadPromise: Promise<boolean> | null = null;
+  private interstitialRetryAttempt = 0;
+  private rewardedRetryAttempt = 0;
+  private interstitialRetryTimer: number | null = null;
+  private rewardedRetryTimer: number | null = null;
+  private lastRewardedLoadFailAt = 0;
+  private lastRewardedLoadErrorCode = '';
+  private lastRewardedLoadError = '';
   private billingInitialized = false;
   private billingLoading = false;
   private billingLastAttemptAt = 0;
@@ -185,6 +194,16 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
         this.telemetryClient?.handleAppStateChange(isActive);
         if (this.splashActive) return;
         this.setPausedAndAudio(!isActive, isActive);
+        if (isActive && this.adMobReady && navigator.onLine) {
+          if (!this.rewardedLoaded && !this.rewardedPreloadPromise && this.rewardedRetryTimer === null) {
+            this.rewardedRetryAttempt = 0;
+            void this.preloadRewarded();
+          }
+          if (!this.interstitialLoaded && !this.interstitialPreloadPromise && this.interstitialRetryTimer === null) {
+            this.interstitialRetryAttempt = 0;
+            void this.preloadInterstitial();
+          }
+        }
         if (isActive && !this.platformPaused && this.platformAudioEnabled) {
           for (const fn of this.audioListeners) fn(true);
         }
@@ -344,30 +363,121 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     }
   }
 
-  private async preloadInterstitial(): Promise<void> {
-    if (!this.adMobReady || !navigator.onLine) return;
-    try {
-      await AdMob.prepareInterstitial({
-        adId: this.interstitialId,
-        isTesting: this.isTestingAds,
-      });
-      this.interstitialLoaded = true;
-    } catch {
-      this.interstitialLoaded = false;
+  private extractAdError(err: unknown): { code: string; message: string } {
+    if (err && typeof err === 'object') {
+      const rec = err as { code?: unknown; message?: unknown };
+      const code = rec.code !== undefined && rec.code !== null ? String(rec.code) : '';
+      const message =
+        typeof rec.message === 'string' && rec.message
+          ? rec.message
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      return { code, message: message.slice(0, 140) };
     }
+    return { code: '', message: err ? String(err).slice(0, 140) : '' };
   }
 
-  private async preloadRewarded(): Promise<void> {
+  private isRewardedCancelledError(code: string, message: string): boolean {
+    return code === 'REWARDED_AD_CANCELLED' || /cancel|dismiss/i.test(message);
+  }
+
+  private scheduleInterstitialRetry(): void {
     if (!this.adMobReady || !navigator.onLine) return;
-    try {
-      await AdMob.prepareRewardVideoAd({
-        adId: this.rewardedId,
-        isTesting: this.isTestingAds,
-      });
-      this.rewardedLoaded = true;
-    } catch {
-      this.rewardedLoaded = false;
+    if (this.interstitialRetryTimer !== null || this.interstitialRetryAttempt >= 5) return;
+    const delays = [8_000, 20_000, 45_000, 90_000, 120_000];
+    const delayMs = delays[Math.min(this.interstitialRetryAttempt, delays.length - 1)];
+    this.interstitialRetryTimer = window.setTimeout(() => {
+      this.interstitialRetryTimer = null;
+      void this.preloadInterstitial();
+    }, delayMs);
+  }
+
+  private scheduleRewardedRetry(): void {
+    if (!this.adMobReady || !navigator.onLine) return;
+    if (this.rewardedRetryTimer !== null || this.rewardedRetryAttempt >= 5) return;
+    const delays = [8_000, 20_000, 45_000, 90_000, 120_000];
+    const delayMs = delays[Math.min(this.rewardedRetryAttempt, delays.length - 1)];
+    this.rewardedRetryTimer = window.setTimeout(() => {
+      this.rewardedRetryTimer = null;
+      void this.preloadRewarded();
+    }, delayMs);
+  }
+
+  private preloadInterstitial(): Promise<boolean> {
+    if (!this.adMobReady || !navigator.onLine) return Promise.resolve(false);
+    if (this.interstitialPreloadPromise) return this.interstitialPreloadPromise;
+    if (this.interstitialRetryTimer !== null) {
+      window.clearTimeout(this.interstitialRetryTimer);
+      this.interstitialRetryTimer = null;
     }
+    this.interstitialPreloadPromise = (async () => {
+      try {
+        await AdMob.prepareInterstitial({
+          adId: this.interstitialId,
+          isTesting: this.isTestingAds,
+        });
+        this.interstitialLoaded = true;
+        this.interstitialRetryAttempt = 0;
+        return true;
+      } catch (err) {
+        this.interstitialLoaded = false;
+        this.interstitialRetryAttempt += 1;
+        const { code, message } = this.extractAdError(err);
+        this.telemetryClient?.track('ad_interstitial_load_failed', {
+          error_code: code || 'unknown',
+          error: message || 'load_failed',
+          attempt: this.interstitialRetryAttempt,
+        });
+        void code;
+        void message;
+        this.scheduleInterstitialRetry();
+        return false;
+      } finally {
+        this.interstitialPreloadPromise = null;
+      }
+    })();
+    return this.interstitialPreloadPromise;
+  }
+
+  private preloadRewarded(): Promise<boolean> {
+    if (!this.adMobReady || !navigator.onLine) return Promise.resolve(false);
+    if (this.rewardedPreloadPromise) return this.rewardedPreloadPromise;
+    if (this.rewardedRetryTimer !== null) {
+      window.clearTimeout(this.rewardedRetryTimer);
+      this.rewardedRetryTimer = null;
+    }
+    this.rewardedPreloadPromise = (async () => {
+      try {
+        await AdMob.prepareRewardVideoAd({
+          adId: this.rewardedId,
+          isTesting: this.isTestingAds,
+        });
+        this.rewardedLoaded = true;
+        this.rewardedRetryAttempt = 0;
+        this.lastRewardedLoadFailAt = 0;
+        this.lastRewardedLoadErrorCode = '';
+        this.lastRewardedLoadError = '';
+        return true;
+      } catch (err) {
+        this.rewardedLoaded = false;
+        this.rewardedRetryAttempt += 1;
+        this.lastRewardedLoadFailAt = Date.now();
+        const { code, message } = this.extractAdError(err);
+        this.lastRewardedLoadErrorCode = code || 'unknown';
+        this.lastRewardedLoadError = message || 'load_failed';
+        this.telemetryClient?.track('ad_rewarded_load_failed', {
+          error_code: this.lastRewardedLoadErrorCode,
+          error: this.lastRewardedLoadError,
+          attempt: this.rewardedRetryAttempt,
+        });
+        this.scheduleRewardedRetry();
+        return false;
+      } finally {
+        this.rewardedPreloadPromise = null;
+      }
+    })();
+    return this.rewardedPreloadPromise;
   }
 
   getLanguage(): string {
@@ -565,48 +675,124 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     this.rewardedBusy = true;
     try {
       if (!this.rewardedLoaded) {
-        await this.preloadRewarded();
+        // Debounce rapid taps after a fresh load failure so players cannot spam AdMob / telemetry
+        if (Date.now() - this.lastRewardedLoadFailAt >= 2500) {
+          this.rewardedRetryAttempt = 0;
+          await this.preloadRewarded();
+        }
       }
       if (!this.rewardedLoaded) {
-        this.telemetryClient?.track('ad_rewarded_failed', { placement, reason: 'not_loaded' });
+        this.telemetryClient?.track('ad_rewarded_failed', {
+          placement: placement,
+          reason: 'not_loaded',
+          ...(this.lastRewardedLoadErrorCode ? { error_code: this.lastRewardedLoadErrorCode } : {}),
+          ...(this.lastRewardedLoadError ? { error: this.lastRewardedLoadError } : {}),
+        });
         return false;
       }
 
       this.rewardedLoaded = false;
       this.setPausedAndAudio(true, false);
-      this.telemetryClient?.track('ad_rewarded_started', { placement });
+      this.telemetryClient?.track('ad_rewarded_started', { placement: placement });
 
       return await new Promise<boolean>((resolve) => {
         let rewarded = false;
+        let showed = false;
         let settled = false;
         const handles: Array<{ remove: () => Promise<void> }> = [];
+        let showStartTimer: number | null = null;
+        let showCeilingTimer: number | null = null;
 
-        const finish = (ok: boolean, outcome: 'completed' | 'dismissed' | 'failed') => {
+        const finish = (
+          ok: boolean,
+          outcome: 'completed' | 'dismissed' | 'failed',
+          reason?: string,
+          errorCode?: string,
+          errorMsg?: string
+        ) => {
           if (settled) return;
           settled = true;
-          window.clearTimeout(timer);
+          if (showStartTimer !== null) {
+            window.clearTimeout(showStartTimer);
+            showStartTimer = null;
+          }
+          if (showCeilingTimer !== null) {
+            window.clearTimeout(showCeilingTimer);
+            showCeilingTimer = null;
+          }
           for (const h of handles) void h.remove().catch(() => {});
           this.setPausedAndAudio(false, true);
+          this.rewardedRetryAttempt = 0;
           void this.preloadRewarded();
-          this.telemetryClient?.track(`ad_rewarded_${outcome}`, { placement });
+          this.telemetryClient?.track(`ad_rewarded_${outcome}`, {
+            placement: placement,
+            ...(reason ? { reason } : {}),
+            ...(errorCode ? { error_code: errorCode } : {}),
+            ...(errorMsg ? { error: errorMsg.slice(0, 140) } : {}),
+          });
           resolve(ok);
         };
 
-        const timer = window.setTimeout(() => finish(rewarded, rewarded ? 'completed' : 'failed'), 45000);
+        const armCeilingTimer = () => {
+          if (showStartTimer !== null) {
+            window.clearTimeout(showStartTimer);
+            showStartTimer = null;
+          }
+          if (showCeilingTimer === null) {
+            // Generous 180s ceiling only while the full-screen ad is actively presented (covers 60s+ video + playable endcard pods)
+            showCeilingTimer = window.setTimeout(
+              () => finish(rewarded, rewarded ? 'completed' : 'failed', rewarded ? undefined : 'show_timeout'),
+              180_000
+            );
+          }
+        };
+
+        // Short 15s guard ONLY waiting for the ad presentation to begin; cancelled as soon as Showed or Rewarded fires
+        showStartTimer = window.setTimeout(() => {
+          if (!showed && !rewarded) {
+            finish(false, 'failed', 'start_timeout');
+          }
+        }, 15_000);
 
         void Promise.all([
+          AdMob.addListener(RewardAdPluginEvents.Showed, () => {
+            showed = true;
+            armCeilingTimer();
+          }),
           AdMob.addListener(RewardAdPluginEvents.Rewarded, () => {
             rewarded = true;
+            showed = true;
+            armCeilingTimer();
           }),
           AdMob.addListener(RewardAdPluginEvents.Dismissed, () => {
             finish(rewarded, rewarded ? 'completed' : 'dismissed');
           }),
-          AdMob.addListener(RewardAdPluginEvents.FailedToShow, () => {
-            finish(false, 'failed');
+          AdMob.addListener(RewardAdPluginEvents.FailedToShow, (err) => {
+            const { code, message } = this.extractAdError(err);
+            finish(false, 'failed', 'failed_to_show', code || undefined, message || undefined);
           }),
         ]).then((listeners) => {
           handles.push(...listeners);
-          void AdMob.showRewardVideoAd().catch(() => finish(false, 'failed'));
+          void AdMob.showRewardVideoAd()
+            .then((item) => {
+              if (item && typeof item === 'object' && ('amount' in item || 'type' in item)) {
+                rewarded = true;
+                showed = true;
+                armCeilingTimer();
+              }
+            })
+            .catch((err) => {
+              if (rewarded) {
+                finish(true, 'completed');
+                return;
+              }
+              const { code, message } = this.extractAdError(err);
+              if (this.isRewardedCancelledError(code, message)) {
+                finish(false, 'dismissed');
+              } else {
+                finish(false, 'failed', 'show_rejected', code || undefined, message || undefined);
+              }
+            });
         });
       });
     } finally {

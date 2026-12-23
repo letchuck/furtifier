@@ -86,8 +86,8 @@ workflows:
         CAP_APP_ID: "com.ikesys.furtified"
         CAP_APP_NAME: "Furtified!"
         CAP_WEB_DIR: "dist-android"
-        ANDROID_VERSION_NAME: "2.0.6"
-        ANDROID_VERSION_CODE: "16"
+        ANDROID_VERSION_NAME: "2.0.7"
+        ANDROID_VERSION_CODE: "17"
         ANDROID_ORIENTATION: "sensorPortrait"
         # Production Furtified! Android AdMob IDs
         ADMOB_ANDROID_APP_ID: "ca-app-pub-1572166785119996~8936882127"

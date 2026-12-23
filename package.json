@@ -1,7 +1,7 @@
 {
   "name": "furtified",
   "private": true,
-  "version": "1.0.1",
+  "version": "2.0.7",
   "description": "Furtified! — Active Cat Squad Radial Tower Defense",
   "type": "module",
   "scripts": {
