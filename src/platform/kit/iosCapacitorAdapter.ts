@@ -91,6 +91,9 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
 
   constructor(config: PlatformKitConfig) {
     this.config = config;
+    const minDelaySec = config.iosInterstitialMinDelaySec ?? 60;
+    const warmupSec = Math.min(minDelaySec, 45);
+    this.lastInterstitialAt = Date.now() - (minDelaySec - warmupSec) * 1000;
   }
 
   private get interstitialId(): string {
@@ -352,10 +355,10 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
 
       window.setTimeout(() => {
         void this.preloadRewarded();
-      }, 2500);
+      }, 800);
       window.setTimeout(() => {
         void this.preloadInterstitial();
-      }, 12000);
+      }, 2500);
     } catch {
       this.adMobReady = false;
     } finally {

@@ -10,14 +10,14 @@ import {
 export const GAME_VERSION =
   (import.meta.env.VITE_GAME_VERSION as string | undefined) || '1.0.0';
 
-const INTERSTITIAL_COOLDOWN_MS = 120_000;
-const POST_REWARDED_GRACE_MS = 90_000;
+const INTERSTITIAL_COOLDOWN_MS = 60_000;
+const POST_REWARDED_GRACE_MS = 45_000;
 
 class FurtifiedPlatformBridge {
   private readonly adapter: PlatformAdapter;
   private initialized = false;
-  // Launch grace period: initialize to Date.now() so fresh launches wait a full 120s before any interstitial
-  private lastInterstitialAt = Date.now();
+  // Launch grace period: 45s on mobile before first interstitial, 60s cooldown thereafter
+  private lastInterstitialAt = Date.now() - 15_000;
   private lastRewardedAt = 0;
   private qualifyingRunsSinceInterstitial = 0;
 
@@ -25,7 +25,7 @@ class FurtifiedPlatformBridge {
     this.adapter = createPlatformAdapter({
       appId: 'furtified',
       gameVersion: GAME_VERSION,
-      iosInterstitialMinDelaySec: 120,
+      iosInterstitialMinDelaySec: 60,
       iosAdMob: {
         interstitialAdId:
           import.meta.env.VITE_ADMOB_IOS_INTERSTITIAL_ID ||
@@ -131,17 +131,20 @@ class FurtifiedPlatformBridge {
     waveReached: number;
     watchedRewardedThisRun: boolean;
   }): Promise<void> {
+    const isPlaygama = this.adapter.target === 'playgama';
     if (opts.adsRemoved) return;
-    if (opts.totalRuns < 3) return;
+    if (opts.totalRuns < (isPlaygama ? 3 : 2)) return;
     if (opts.waveReached < 2) return;
     if (opts.watchedRewardedThisRun) return;
 
     this.qualifyingRunsSinceInterstitial += 1;
-    if (this.qualifyingRunsSinceInterstitial < 3) return;
+    if (this.qualifyingRunsSinceInterstitial < (isPlaygama ? 3 : 2)) return;
 
     const now = Date.now();
-    if (now - this.lastInterstitialAt < INTERSTITIAL_COOLDOWN_MS) return;
-    if (this.lastRewardedAt > 0 && now - this.lastRewardedAt < POST_REWARDED_GRACE_MS) return;
+    const cooldownMs = isPlaygama ? 120_000 : INTERSTITIAL_COOLDOWN_MS;
+    const rewardedGraceMs = isPlaygama ? 90_000 : POST_REWARDED_GRACE_MS;
+    if (now - this.lastInterstitialAt < cooldownMs) return;
+    if (this.lastRewardedAt > 0 && now - this.lastRewardedAt < rewardedGraceMs) return;
 
     this.qualifyingRunsSinceInterstitial = 0;
     this.lastInterstitialAt = now;
