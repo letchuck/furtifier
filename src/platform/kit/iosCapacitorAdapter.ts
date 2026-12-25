@@ -509,7 +509,7 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
 
   isRewardedSupported(): boolean {
     if (!this.isNative) return true;
-    return this.adMobReady && navigator.onLine;
+    return this.adMobReady && this.rewardedLoaded && navigator.onLine;
   }
 
   isInterstitialSupported(): boolean {
