@@ -141,6 +141,48 @@ const SKAD_IDS = [
   '3rd42ekr43.skadnetwork',
   '97r2b46745.skadnetwork',
   '3qcr597p9d.skadnetwork',
+  // Unity Ads Mediation SKAdNetwork IDs
+  '238da6jt44.skadnetwork',
+  '294l99pt4k.skadnetwork',
+  '32z4fx6l9h.skadnetwork',
+  '424m5254lk.skadnetwork',
+  '488r3q3dtq.skadnetwork',
+  '4pfyvq9l8r.skadnetwork',
+  '4w7y6s5ca2.skadnetwork',
+  '5a6flpkh64.skadnetwork',
+  '5f5u5tfb26.skadnetwork',
+  '5l3tpt7t6e.skadnetwork',
+  '5lm9lj6jb7.skadnetwork',
+  '5tjdwbrq8w.skadnetwork',
+  '6yxyv74ff7.skadnetwork',
+  '77y3x8wds4.skadnetwork',
+  '9nlqeag3gk.skadnetwork',
+  '9rd848q2bz.skadnetwork',
+  'a8cz6cu7e5.skadnetwork',
+  'av6w8kgt66.skadnetwork',
+  'f38h382jlk.skadnetwork',
+  'f73kdq92p3.skadnetwork',
+  'f7s53z58qe.skadnetwork',
+  'feyaarzu9v.skadnetwork',
+  'g6gcrrvk4p.skadnetwork',
+  'glqzh8vgby.skadnetwork',
+  'k6y4y55b64.skadnetwork',
+  'lr83yxwka7.skadnetwork',
+  'm8dbw4sv7c.skadnetwork',
+  'mj797d8u6f.skadnetwork',
+  'mp6xlyr22a.skadnetwork',
+  'mqn7fxpca7.skadnetwork',
+  'n9x2a789qt.skadnetwork',
+  'prcb7njmu6.skadnetwork',
+  'pwa73g5rt2.skadnetwork',
+  'v79kvwwj4g.skadnetwork',
+  'vhf287vqwu.skadnetwork',
+  'w9q455wk68.skadnetwork',
+  'wg4vff78zm.skadnetwork',
+  'x44k69ngh6.skadnetwork',
+  'xga6mpmplv.skadnetwork',
+  'zmvfpc5aq8.skadnetwork',
+  'zq492l623r.skadnetwork',
 ];
 
 function upsertPlistEntry(xml, key, valueXml) {
@@ -488,6 +530,24 @@ function main() {
       console.log(`Deduplicated SPM Capacitor ref in ${path.relative(ROOT, swiftPkg)} -> ${relToSymlink}`);
     }
     console.log(`SPM Capacitor deduplication check complete (rewrote ${fixedCount} Package.swift file(s)).`);
+
+    // 9b. Attach Google AdMob Unity Ads Mediation Adapter to CapApp-SPM
+    const capAppPkgPath = path.join(spmDir, 'Package.swift');
+    if (existsSync(capAppPkgPath)) {
+      let capPkg = readFileSync(capAppPkgPath, 'utf8');
+      if (!capPkg.includes('googleads-mobile-ios-mediation-unity')) {
+        capPkg = capPkg.replace(
+          /(\.package\(name:\s*"CapacitorCommunityAdmob"[^)]*\))/,
+          `$1,\n        .package(url: "https://github.com/googleads/googleads-mobile-ios-mediation-unity.git", exact: "4.22.000")`
+        );
+        capPkg = capPkg.replace(
+          /(\.product\(name:\s*"CapacitorCommunityAdmob",\s*package:\s*"CapacitorCommunityAdmob"\))/,
+          `$1,\n                .product(name: "UnityAdapterTarget", package: "googleads-mobile-ios-mediation-unity")`
+        );
+        writeFileSync(capAppPkgPath, capPkg, 'utf8');
+        console.log('Attached UnityAdapterTarget (4.22.000) to CapApp-SPM/Package.swift');
+      }
+    }
   }
 }
 

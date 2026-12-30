@@ -8,7 +8,7 @@ import {
 } from './kit';
 
 export const GAME_VERSION =
-  (import.meta.env.VITE_GAME_VERSION as string | undefined) || '1.0.0';
+  (import.meta.env.VITE_GAME_VERSION as string | undefined) || '2.0.10';
 
 const INTERSTITIAL_COOLDOWN_MS = 60_000;
 const POST_REWARDED_GRACE_MS = 45_000;

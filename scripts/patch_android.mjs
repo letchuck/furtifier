@@ -269,6 +269,13 @@ if (existsSync(BUILD_GRADLE_PATH)) {
     );
   }
 
+  if (!gradle.includes('com.google.ads.mediation:unity')) {
+    gradle = gradle.replace(
+      /(implementation\s+project\(':capacitor-android'\))/,
+      `$1\n    implementation "com.unity3d.ads:unity-ads:4.22.0"\n    implementation("com.google.ads.mediation:unity:4.22.0.0") {\n        exclude group: "com.google.android.gms", module: "play-services-ads"\n        exclude group: "com.google.android.gms", module: "play-services-ads-lite"\n    }`
+    );
+  }
+
   writeFileSync(BUILD_GRADLE_PATH, gradle, 'utf8');
   console.log(
     `[patch_android] Patched app/build.gradle (id=${CAP_APP_ID}, v=${VERSION_NAME} (${VERSION_CODE}))`

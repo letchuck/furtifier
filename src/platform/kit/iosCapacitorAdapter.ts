@@ -811,6 +811,23 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     return true;
   }
 
+  private isTransientAndroidBillingError(err: unknown): boolean {
+    if (!this.isAndroid) return false;
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '').toUpperCase()
+        : '';
+    const msg = (err instanceof Error ? err.message : String(err)).toUpperCase();
+    return (
+      code === 'BILLING_SETUP_TIMEOUT' ||
+      code === 'BILLING_SETUP_FAILED' ||
+      code === 'SERVICE_DISCONNECTED' ||
+      code === 'SERVICE_UNAVAILABLE' ||
+      code === 'NETWORK_ERROR' ||
+      /TIMED?\s*OUT|DISCONNECTED|SERVICE_UNAVAILABLE|NETWORK_ERROR|SETUP_FAILED/.test(msg)
+    );
+  }
+
   private async initBilling(force = false): Promise<boolean> {
     if (!this.isNative || this.billingLoading) return false;
     const products = this.config.billingProducts ?? [];
@@ -823,8 +840,12 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     this.billingLastAttemptAt = now;
     const prevCount = this.priceMap.size;
     try {
-      const { isBillingSupported } = await NativePurchases.isBillingSupported();
-      if (!isBillingSupported) return false;
+      // On Android, @capgo/native-purchases tears down BillingClient on every call with a 5s bind timeout.
+      // Skip redundant isBillingSupported() cold-bind on Android and go straight to getProducts().
+      if (!this.isAndroid) {
+        const { isBillingSupported } = await NativePurchases.isBillingSupported();
+        if (!isBillingSupported) return false;
+      }
 
       if (!this.billingListenerBound && typeof NativePurchases.addListener === 'function') {
         this.billingListenerBound = true;
@@ -839,10 +860,19 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
         }).catch(() => {});
       }
 
-      const res = await NativePurchases.getProducts({
-        productIdentifiers: products.map((p) => p.id),
-        productType: PURCHASE_TYPE.INAPP,
-      });
+      const queryProducts = () =>
+        NativePurchases.getProducts({
+          productIdentifiers: products.map((p) => p.id),
+          productType: PURCHASE_TYPE.INAPP,
+        });
+      let res;
+      try {
+        res = await queryProducts();
+      } catch (firstErr) {
+        if (!this.isTransientAndroidBillingError(firstErr)) throw firstErr;
+        await new Promise((r) => window.setTimeout(r, 800));
+        res = await queryProducts();
+      }
       for (const item of res.products ?? []) {
         if (item.identifier && item.priceString) {
           this.priceMap.set(item.identifier, item.priceString);
@@ -900,21 +930,34 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     this.billingBusy = true;
     this.setPausedAndAudio(true, false);
     try {
-      const expected = this.config.billingProducts?.length ?? 0;
-      if (!this.billingInitialized || this.priceMap.size < expected) {
-        await this.initBilling(true);
+      // On Android, NativePurchases.purchaseProduct() queries Play directly for this SKU;
+      // skipping initBilling(true) cuts 3 sequential 5s-timeout BillingClient cold-binds down to 1.
+      if (!this.isAndroid) {
+        const expected = this.config.billingProducts?.length ?? 0;
+        if (!this.billingInitialized || this.priceMap.size < expected) {
+          await this.initBilling(true);
+        }
       }
-      const tx = await NativePurchases.purchaseProduct({
-        productIdentifier: product.id,
-        productType: PURCHASE_TYPE.INAPP,
-        quantity: 1,
-        ...(this.isAndroid
-          ? {
-              isConsumable: product.isConsumable,
-              autoAcknowledgePurchases: true,
-            }
-          : {}),
-      });
+      const invokePurchase = () =>
+        NativePurchases.purchaseProduct({
+          productIdentifier: product.id,
+          productType: PURCHASE_TYPE.INAPP,
+          quantity: 1,
+          ...(this.isAndroid
+            ? {
+                isConsumable: product.isConsumable,
+                autoAcknowledgePurchases: true,
+              }
+            : {}),
+        });
+      let tx;
+      try {
+        tx = await invokePurchase();
+      } catch (firstErr) {
+        if (!this.isTransientAndroidBillingError(firstErr)) throw firstErr;
+        await new Promise((r) => window.setTimeout(r, 800));
+        tx = await invokePurchase();
+      }
       if (tx?.verificationError) {
         this.telemetryClient?.track('iap_purchase_failed', {
           product_id: product.id,
