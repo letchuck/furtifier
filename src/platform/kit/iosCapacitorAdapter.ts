@@ -11,6 +11,7 @@ import {
   RewardAdPluginEvents,
 } from '@capacitor-community/admob';
 import { NativePurchases, PURCHASE_TYPE, Transaction } from '@capgo/native-purchases';
+import { checkoutOverlay, type CheckoutOutcome } from './checkoutOverlay';
 import {
   BillingProductInput,
   BillingPurchaseResult,
@@ -196,6 +197,9 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
 
       App.addListener('appStateChange', ({ isActive }) => {
         this.telemetryClient?.handleAppStateChange(isActive);
+        if (isActive && this.billingBusy) {
+          checkoutOverlay.markConfirming();
+        }
         if (this.splashActive) return;
         this.setPausedAndAudio(!isActive, isActive);
         if (isActive && this.adMobReady && navigator.onLine) {
@@ -984,6 +988,8 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
 
     this.billingBusy = true;
     this.setPausedAndAudio(true, false);
+    let overlayOutcome: CheckoutOutcome = 'error';
+    checkoutOverlay.show('purchase', this.getLanguage());
     try {
       // On Android, NativePurchases.purchaseProduct() queries Play directly for this SKU;
       // skipping initBilling(true) cuts 3 sequential 5s-timeout BillingClient cold-binds down to 1.
@@ -1023,10 +1029,12 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
           error_code: 'verification_failed',
           error: tx.verificationError.slice(0, 140),
         });
+        overlayOutcome = 'error';
         return { success: false, error: tx.verificationError };
       }
       if (this.isAndroid && tx?.purchaseState === '0') {
         this.telemetryClient?.track('iap_purchase_pending', { product_id: product.id });
+        overlayOutcome = 'pending';
         return {
           success: false,
           pending: true,
@@ -1048,6 +1056,7 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
           ).catch(() => {});
         }
         this.telemetryClient?.track('iap_purchase_success', { product_id: product.id });
+        overlayOutcome = 'success';
       }
       return {
         success: ok,
@@ -1074,6 +1083,7 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
         error_code: code || 'unknown',
         ...(evName === 'iap_purchase_failed' ? { error: msg.slice(0, 140) } : {}),
       });
+      overlayOutcome = cancelled ? 'cancelled' : pending ? 'pending' : alreadyOwned ? 'restored' : 'error';
       return {
         success: false,
         cancelled,
@@ -1084,12 +1094,15 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     } finally {
       this.billingBusy = false;
       this.setPausedAndAudio(false, true);
+      checkoutOverlay.finish(overlayOutcome);
     }
   }
 
   async restorePurchases(): Promise<string[]> {
     if (!this.isNative) return [];
     this.setPausedAndAudio(true, false);
+    let overlayOutcome: CheckoutOutcome = 'error';
+    checkoutOverlay.show('restore', this.getLanguage());
     try {
       const doRestore = () =>
         this.withTimeout(NativePurchases.restorePurchases(), 20_000, 'restore_purchases');
@@ -1128,6 +1141,7 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
         }
       }
       this.telemetryClient?.track('iap_restore', { restored_count: activeIds.length });
+      overlayOutcome = activeIds.length > 0 ? 'restored' : 'none_found';
       return activeIds;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -1135,6 +1149,7 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
       return [];
     } finally {
       this.setPausedAndAudio(false, true);
+      checkoutOverlay.finish(overlayOutcome);
     }
   }
 
