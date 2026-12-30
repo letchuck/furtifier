@@ -75,6 +75,7 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
   private billingLastAttemptAt = 0;
   private billingBusy = false;
   private billingListenerBound = false;
+  private handledTxIds = new Set<string>();
   private priceMap = new Map<string, string>();
   private splashActive = false;
   private gameplayActive = false;
@@ -811,8 +812,46 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     return true;
   }
 
+  private withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: number | null = null;
+    return new Promise<T>((resolve, reject) => {
+      timer = window.setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+      promise.then(
+        (val) => {
+          if (timer !== null) window.clearTimeout(timer);
+          resolve(val);
+        },
+        (err) => {
+          if (timer !== null) window.clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
+  }
+
+  private async handleRecoveredTransaction(tx: Transaction, finishIfNeeded: boolean): Promise<void> {
+    if (!this.isValidPurchasedTransaction(tx)) return;
+    const txId = tx.transactionId || tx.purchaseToken || '';
+    if (txId && this.handledTxIds.has(txId)) return;
+    if (txId) this.handledTxIds.add(txId);
+    for (const cb of this.transactionUpdatedListeners) {
+      try {
+        cb(tx.productIdentifier, txId || undefined);
+      } catch {
+        // ignore listener error
+      }
+    }
+    this.telemetryClient?.track('iap_transaction_recovered', { product_id: tx.productIdentifier });
+    if (!this.isAndroid && (finishIfNeeded || tx.needsFinish) && tx.transactionId) {
+      await this.withTimeout(
+        NativePurchases.finishTransaction({ transactionId: tx.transactionId }),
+        8_000,
+        'finish_transaction'
+      ).catch(() => {});
+    }
+  }
+
   private isTransientAndroidBillingError(err: unknown): boolean {
-    if (!this.isAndroid) return false;
     const code =
       typeof err === 'object' && err !== null && 'code' in err
         ? String((err as { code?: unknown }).code ?? '').toUpperCase()
@@ -843,28 +882,30 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
       // On Android, @capgo/native-purchases tears down BillingClient on every call with a 5s bind timeout.
       // Skip redundant isBillingSupported() cold-bind on Android and go straight to getProducts().
       if (!this.isAndroid) {
-        const { isBillingSupported } = await NativePurchases.isBillingSupported();
+        const { isBillingSupported } = await this.withTimeout(
+          NativePurchases.isBillingSupported(),
+          10_000,
+          'billing_supported'
+        );
         if (!isBillingSupported) return false;
       }
 
       if (!this.billingListenerBound && typeof NativePurchases.addListener === 'function') {
         this.billingListenerBound = true;
         void NativePurchases.addListener('transactionUpdated', (tx: Transaction) => {
-          if (!this.isValidPurchasedTransaction(tx)) return;
-          for (const cb of this.transactionUpdatedListeners) {
-            cb(tx.productIdentifier, tx.transactionId || tx.purchaseToken);
-          }
-          if (!this.isAndroid && tx.needsFinish && tx.transactionId) {
-            void NativePurchases.finishTransaction({ transactionId: tx.transactionId }).catch(() => {});
-          }
+          void this.handleRecoveredTransaction(tx, Boolean(tx.needsFinish));
         }).catch(() => {});
       }
 
       const queryProducts = () =>
-        NativePurchases.getProducts({
-          productIdentifiers: products.map((p) => p.id),
-          productType: PURCHASE_TYPE.INAPP,
-        });
+        this.withTimeout(
+          NativePurchases.getProducts({
+            productIdentifiers: products.map((p) => p.id),
+            productType: PURCHASE_TYPE.INAPP,
+          }),
+          12_000,
+          'get_products'
+        );
       let res;
       try {
         res = await queryProducts();
@@ -887,6 +928,20 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
           expected_count: products.length,
         });
       }
+
+      try {
+        const { transactions } = await this.withTimeout(
+          NativePurchases.getUnfinishedTransactions(),
+          8_000,
+          'unfinished_transactions'
+        );
+        for (const tx of transactions ?? []) {
+          await this.handleRecoveredTransaction(tx, true);
+        }
+      } catch {
+        // Ignore if unsupported on older OS/store states
+      }
+
       return this.priceMap.size > prevCount;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -939,17 +994,21 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
         }
       }
       const invokePurchase = () =>
-        NativePurchases.purchaseProduct({
-          productIdentifier: product.id,
-          productType: PURCHASE_TYPE.INAPP,
-          quantity: 1,
-          ...(this.isAndroid
-            ? {
-                isConsumable: product.isConsumable,
-                autoAcknowledgePurchases: true,
-              }
-            : {}),
-        });
+        this.withTimeout(
+          NativePurchases.purchaseProduct({
+            productIdentifier: product.id,
+            productType: PURCHASE_TYPE.INAPP,
+            quantity: 1,
+            ...(this.isAndroid
+              ? {
+                  isConsumable: product.isConsumable,
+                  autoAcknowledgePurchases: true,
+                }
+              : {}),
+          }),
+          90_000,
+          'purchase_product'
+        );
       let tx;
       try {
         tx = await invokePurchase();
@@ -980,8 +1039,13 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
       const txId = tx?.transactionId || tx?.purchaseToken || '';
       const ok = Boolean(txId && androidStateOk && iosStateOk);
       if (ok) {
+        this.handledTxIds.add(txId);
         if (!this.isAndroid && tx?.needsFinish && tx.transactionId) {
-          await NativePurchases.finishTransaction({ transactionId: tx.transactionId }).catch(() => {});
+          await this.withTimeout(
+            NativePurchases.finishTransaction({ transactionId: tx.transactionId }),
+            8_000,
+            'finish_transaction'
+          ).catch(() => {});
         }
         this.telemetryClient?.track('iap_purchase_success', { product_id: product.id });
       }
@@ -1027,12 +1091,34 @@ export class IosCapacitorPlatformAdapter implements PlatformAdapter {
     if (!this.isNative) return [];
     this.setPausedAndAudio(true, false);
     try {
-      await NativePurchases.restorePurchases();
-      const { purchases } = await NativePurchases.getPurchases(
-        this.isAndroid
-          ? { productType: PURCHASE_TYPE.INAPP }
-          : { productType: PURCHASE_TYPE.INAPP, onlyCurrentEntitlements: true }
-      );
+      const doRestore = () =>
+        this.withTimeout(NativePurchases.restorePurchases(), 20_000, 'restore_purchases');
+      try {
+        await doRestore();
+      } catch (firstErr) {
+        if (!this.isTransientAndroidBillingError(firstErr)) throw firstErr;
+        await new Promise((r) => window.setTimeout(r, 800));
+        await doRestore();
+      }
+      const doGetPurchases = () =>
+        this.withTimeout(
+          NativePurchases.getPurchases(
+            this.isAndroid
+              ? { productType: PURCHASE_TYPE.INAPP }
+              : { productType: PURCHASE_TYPE.INAPP, onlyCurrentEntitlements: true }
+          ),
+          15_000,
+          'get_purchases'
+        );
+      let purchasesRes;
+      try {
+        purchasesRes = await doGetPurchases();
+      } catch (firstErr) {
+        if (!this.isTransientAndroidBillingError(firstErr)) throw firstErr;
+        await new Promise((r) => window.setTimeout(r, 800));
+        purchasesRes = await doGetPurchases();
+      }
+      const { purchases } = purchasesRes;
       const activeIds: string[] = [];
       for (const tx of purchases ?? []) {
         if (!this.isValidPurchasedTransaction(tx)) continue;
