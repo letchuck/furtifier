@@ -15,7 +15,7 @@ workflows:
         CAP_APP_ID: "com.ikesys.furtifie"
         CAP_APP_NAME: "Furtified!"
         CAP_WEB_DIR: "dist-ios"
-        IOS_MARKETING_VERSION: "1.1.0"
+        IOS_MARKETING_VERSION: "1.1.1"
         IOS_LOCK_PORTRAIT: "true"
         ADMOB_IOS_APP_ID: "ca-app-pub-1572166785119996~5791844030"
         VITE_ADMOB_IOS_INTERSTITIAL_ID: "ca-app-pub-1572166785119996/3331321320"
