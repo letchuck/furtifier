@@ -682,7 +682,7 @@ export class FurtifiedRenderer {
     const tierDef = WORLD_TIER_BY_ID[state.tierId] || WORLD_TIER_BY_ID[1];
     const biome = WORLD_BIOMES[tierDef.theme];
     const { scale, cx, cy } = this.getWorldScale(width, height);
-    const useSpriteCache = state.isAndroid || state.perfTier >= 1;
+    const useSpriteCache = state.perfTier >= 1;
     const perfTier = state.perfTier;
 
     const shakeX = state.cameraShake > 0.01 ? (Math.random() - 0.5) * state.cameraShake * 8 : 0;
@@ -1312,7 +1312,7 @@ export class FurtifiedRenderer {
         tSunbeam = 0.08;
         tTorch = 0.48;
       }
-      if (state.wave % 5 === 0) {
+      if (state.dogs.some((d) => DOG_DEFS[d.kind]?.isBoss)) {
         tBoss = 1;
       }
     }
@@ -1585,18 +1585,19 @@ export class FurtifiedRenderer {
     ctx.lineWidth = 2.5;
     for (let i = 0; i < telegraphs.length; i++) {
       const t = telegraphs[i];
+      const isOrange = t.color.toLowerCase().includes('ff9') || t.color.toLowerCase().includes('ff8') || t.color.toLowerCase().includes('ffa');
       ctx.beginPath();
       ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 59, 68, 0.14)';
+      ctx.fillStyle = isOrange ? 'rgba(255, 145, 0, 0.16)' : 'rgba(255, 59, 68, 0.14)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 77, 88, 0.85)';
+      ctx.strokeStyle = t.color || 'rgba(255, 77, 88, 0.85)';
       ctx.setLineDash([6, 5]);
       ctx.stroke();
 
       // Growing detonation fill
       ctx.beginPath();
       ctx.arc(t.x, t.y, Math.max(4, t.radius * t.progress), 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 59, 68, 0.28)';
+      ctx.fillStyle = isOrange ? 'rgba(255, 145, 0, 0.30)' : 'rgba(255, 59, 68, 0.28)';
       ctx.fill();
     }
     ctx.restore();

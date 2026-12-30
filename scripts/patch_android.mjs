@@ -498,10 +498,11 @@ public class MainActivity extends BridgeActivity {
     private void bindDisplayCutoutInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(getWindow().getDecorView(), (view, windowInsets) -> {
             Insets cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout());
+            Insets nav = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars() | WindowInsetsCompat.Type.systemGestures());
             float density = getResources().getDisplayMetrics().density;
             if (density <= 0f) density = 1f;
             lastCutoutTopDp = Math.round(cutout.top / density);
-            lastCutoutBottomDp = Math.round(cutout.bottom / density);
+            lastCutoutBottomDp = Math.round(Math.max(cutout.bottom, nav.bottom) / density);
             injectSafeAreaVars(lastCutoutTopDp, lastCutoutBottomDp);
             return windowInsets;
         });

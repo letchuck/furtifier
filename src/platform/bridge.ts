@@ -133,16 +133,16 @@ class FurtifiedPlatformBridge {
   }): Promise<void> {
     const isPlaygama = this.adapter.target === 'playgama';
     if (opts.adsRemoved) return;
-    if (opts.totalRuns < (isPlaygama ? 3 : 2)) return;
+    if (opts.totalRuns < 3) return;
     if (opts.waveReached < 2) return;
     if (opts.watchedRewardedThisRun) return;
 
     this.qualifyingRunsSinceInterstitial += 1;
-    if (this.qualifyingRunsSinceInterstitial < (isPlaygama ? 3 : 2)) return;
+    if (this.qualifyingRunsSinceInterstitial < 3) return;
 
     const now = Date.now();
-    const cooldownMs = isPlaygama ? 120_000 : INTERSTITIAL_COOLDOWN_MS;
-    const rewardedGraceMs = isPlaygama ? 90_000 : POST_REWARDED_GRACE_MS;
+    const cooldownMs = isPlaygama ? 120_000 : 90_000;
+    const rewardedGraceMs = isPlaygama ? 90_000 : 60_000;
     if (now - this.lastInterstitialAt < cooldownMs) return;
     if (this.lastRewardedAt > 0 && now - this.lastRewardedAt < rewardedGraceMs) return;
 

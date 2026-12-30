@@ -563,7 +563,8 @@ export class FurtifiedUI {
       patrolBtn.className = 'sticker-btn sticker-btn--banner';
       patrolBtn.title = 'Patrol Chest';
       patrolBtn.setAttribute('aria-label', 'Patrol Chest');
-      patrolBtn.innerHTML = `${ico('patrol', 34)}${patrol.ready ? `<span class="badge-dot">!</span>` : ''}`;
+      const showPatrolDot = patrol.ready && this.save.totalRuns >= 1;
+      patrolBtn.innerHTML = `${ico('patrol', 34)}${showPatrolDot ? `<span class="badge-dot">!</span>` : ''}`;
       patrolBtn.onclick = () => {
         soundEngine.unlock();
         soundEngine.play('click');
@@ -1493,7 +1494,10 @@ export class FurtifiedUI {
     `;
     body.appendChild(infoBox);
 
+    let patrolBusy = false;
     const claim = (mult: 1 | 2) => {
+      if (patrolBusy) return;
+      patrolBusy = true;
       this.save.dogTags += patrol.tags * mult;
       this.save.tunaCans += patrol.tuna * mult;
       this.save.lastPatrolClaimAt = Date.now();
@@ -1522,9 +1526,21 @@ export class FurtifiedUI {
       dblBtn.className = 'btn-gold btn-full';
       dblBtn.innerHTML = `${ico('ad', 18)} ${t('doubleClaim', { g: patrol.tags * 2, t: patrol.tuna * 2 })}`;
       dblBtn.onclick = async () => {
-        const ok = await platformBridge.showRewarded('patrol_double');
-        if (ok) claim(2);
-        else this.showToast(t('adNotReady'));
+        if (patrolBusy) return;
+        dblBtn.disabled = true;
+        claimBtn.disabled = true;
+        try {
+          const ok = await platformBridge.showRewarded('patrol_double');
+          if (ok) claim(2);
+          else {
+            this.showToast(t('adNotReady'));
+            dblBtn.disabled = false;
+            claimBtn.disabled = false;
+          }
+        } catch {
+          dblBtn.disabled = false;
+          claimBtn.disabled = false;
+        }
       };
       body.appendChild(dblBtn);
     }
@@ -1904,6 +1920,11 @@ export class FurtifiedUI {
             }
             <div class="cat-sheet-desc">${lt.desc}</div>
           </div>
+        </div>
+        <div class="cat-sheet-stats" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px;">
+          <div class="stat-box" style="padding:5px 4px;"><div class="stat-val" style="font-size:13px;">${ico('heart', 14)} ${Math.round(def.baseHp * (1 + ((owned?.level ?? 1) - 1) * 0.18) * (1 + (stars - 1) * 0.18))}</div><div class="stat-lbl">HP</div></div>
+          <div class="stat-box" style="padding:5px 4px;"><div class="stat-val" style="font-size:13px;">${ico('sword', 14)} ${Math.round(def.baseDamage * (1 + ((owned?.level ?? 1) - 1) * 0.18) * (1 + (stars - 1) * 0.18))}</div><div class="stat-lbl">ATK</div></div>
+          <div class="stat-box" style="padding:5px 4px;"><div class="stat-val" style="font-size:13px;">${ico('target', 14)} ${def.attackRange}</div><div class="stat-lbl">RNG</div></div>
         </div>
         <div class="cat-sheet-aura">
           ${ico('star', 14)} <span><strong>+${def.auraPerStar * stars}%</strong> ${lt.aura}</span>
@@ -2589,42 +2610,48 @@ export class FurtifiedUI {
   }
 
   private async handlePurchase(prod: FurtifiedStoreProduct): Promise<void> {
+    if (this.shopActionBusy) return;
     const starterOwned = Boolean(this.save.starterCrownOwned || this.save.starterPackBought);
     if ((prod.removesAds && this.save.adsRemoved) || (prod.isStarterBundle && starterOwned)) {
       this.showToast(t('alreadyOwned'));
       return;
     }
-    const res = await platformBridge.purchaseProduct(prod);
-    if (!res.success) {
-      if (res.pending) {
-        this.showToast(t('pendingPurchase'));
-      } else if (res.alreadyOwned && !prod.isConsumable) {
-        if (prod.removesAds) this.save.adsRemoved = true;
-        if (prod.isStarterBundle) {
-          this.save.starterPackBought = true;
-          this.save.starterCrownOwned = true;
+    this.shopActionBusy = true;
+    try {
+      const res = await platformBridge.purchaseProduct(prod);
+      if (!res.success) {
+        if (res.pending) {
+          this.showToast(t('pendingPurchase'));
+        } else if (res.alreadyOwned && !prod.isConsumable) {
+          if (prod.removesAds) this.save.adsRemoved = true;
+          if (prod.isStarterBundle) {
+            this.save.starterPackBought = true;
+            this.save.starterCrownOwned = true;
+          }
+          scheduleSave(this.save, true);
+          this.showToast(t('purchasesRestored'));
+          this.forceRender();
+        } else if (!res.cancelled) {
+          this.showToast(res.error || t('purchaseFailed'));
         }
-        scheduleSave(this.save, true);
-        this.showToast(t('purchasesRestored'));
-        this.forceRender();
-      } else if (!res.cancelled) {
-        this.showToast(res.error || t('purchaseFailed'));
+        return;
       }
-      return;
+      if (res.transactionId) this.processedTxIds.add(res.transactionId);
+      if (prod.removesAds) this.save.adsRemoved = true;
+      if (prod.isStarterBundle || prod.grantsStarterCrown) {
+        this.save.starterPackBought = true;
+        this.save.starterCrownOwned = true;
+      }
+      if (prod.tunaGrant) this.save.tunaCans += prod.tunaGrant;
+      if (prod.dogTagGrant) this.save.dogTags += prod.dogTagGrant;
+      scheduleSave(this.save, true);
+      soundEngine.play('adopt');
+      platformBridge.haptic('success', this.save.hapticsEnabled);
+      this.showToast(t('unlockedBang', { name: locStoreProduct(prod.icon).title }));
+      this.forceRender();
+    } finally {
+      this.shopActionBusy = false;
     }
-    if (res.transactionId) this.processedTxIds.add(res.transactionId);
-    if (prod.removesAds) this.save.adsRemoved = true;
-    if (prod.isStarterBundle || prod.grantsStarterCrown) {
-      this.save.starterPackBought = true;
-      this.save.starterCrownOwned = true;
-    }
-    if (prod.tunaGrant) this.save.tunaCans += prod.tunaGrant;
-    if (prod.dogTagGrant) this.save.dogTags += prod.dogTagGrant;
-    scheduleSave(this.save, true);
-    soundEngine.play('adopt');
-    platformBridge.haptic('success', this.save.hapticsEnabled);
-    this.showToast(t('unlockedBang', { name: locStoreProduct(prod.icon).title }));
-    this.forceRender();
   }
 
   private appendSettingsControls(body: Element, includePrivacy: boolean): void {
@@ -2844,7 +2871,7 @@ export class FurtifiedUI {
       }
     };
 
-    if (hud.reviveAvailable && platformBridge.isRewardedSupported()) {
+    if (hud.reviveAvailable && !s.doubled && platformBridge.isRewardedSupported()) {
       const revBtn = document.createElement('button');
       revBtn.className = 'btn-gold btn-full';
       revBtn.innerHTML = `${ico('heart', 22)} +65% ${ico('ad', 20)}`;
@@ -2871,11 +2898,15 @@ export class FurtifiedUI {
     const row = document.createElement('div');
     row.className = 'icon-action-row';
 
+    const canBuyUpgradeOrAdopt =
+      UPGRADE_META.some((m) => this.save.dogTags >= getPermUpgradeCost(m.key, this.save.permUpgrades[m.key])) ||
+      this.save.tunaCans >= 15;
     const hubBtn = document.createElement('button');
     hubBtn.className = 'btn-gold icon-action-btn';
+    hubBtn.style.position = 'relative';
     hubBtn.title = 'Camp';
     hubBtn.setAttribute('aria-label', 'Camp');
-    hubBtn.innerHTML = ico('home', 26);
+    hubBtn.innerHTML = `${ico('home', 26)}${canBuyUpgradeOrAdopt ? '<span class="badge-dot">!</span>' : ''}`;
     hubBtn.onclick = () =>
       void runDefeatAction(hubBtn, () => this.engine.finalizeDefeatAndExit('camp'));
     row.appendChild(hubBtn);

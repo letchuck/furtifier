@@ -351,9 +351,20 @@ class FurtifiedAudio {
     return this.sfxMuted;
   }
 
+  private mobileBgmStartCtxTime = 0;
+  private mobileBgmOffsetSec = 0;
+
   private syncGain(): void {
+    if (this.modeFadeTimer !== null && (!this.effectiveMusicOn || this.effectiveMuted)) {
+      window.clearTimeout(this.modeFadeTimer);
+      this.modeFadeTimer = null;
+      this.pendingMusicMode = null;
+    }
     if (this.ctx && this.masterGain && this.musicGain && this.sfxGain) {
       const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.musicGain.gain.cancelScheduledValues(now);
+      this.sfxGain.gain.cancelScheduledValues(now);
       this.masterGain.gain.setTargetAtTime(this.effectiveMuted ? 0 : 0.68, now, 0.025);
       this.musicGain.gain.setTargetAtTime(this.effectiveMusicOn ? 0.34 : 0, now, 0.04);
       this.sfxGain.gain.setTargetAtTime(this.effectiveSfxOn ? 0.82 : 0, now, 0.02);
@@ -394,11 +405,11 @@ class FurtifiedAudio {
       this.ctx = ctx;
 
       this.compressor = ctx.createDynamicsCompressor();
-      this.compressor.threshold.value = -14;
-      this.compressor.knee.value = 12;
-      this.compressor.ratio.value = 4;
-      this.compressor.attack.value = 0.004;
-      this.compressor.release.value = 0.14;
+      this.compressor.threshold.value = -6;
+      this.compressor.knee.value = 6;
+      this.compressor.ratio.value = 12;
+      this.compressor.attack.value = 0.003;
+      this.compressor.release.value = 0.12;
 
       this.masterGain = ctx.createGain();
       this.masterGain.gain.value = this.effectiveMuted ? 0 : 0.68;
@@ -417,7 +428,10 @@ class FurtifiedAudio {
       this.buildNoiseBuffers(ctx);
 
       ctx.onstatechange = () => {
-        if (this.ctx && this.ctx.state === 'running' && this.bgmWanted && this.effectiveMusicOn) {
+        if (!this.ctx) return;
+        if (this.ctx.state !== 'running') {
+          this.activeSfxVoices = 0;
+        } else if (this.bgmWanted && this.effectiveMusicOn) {
           this.startBgmLoop();
         }
       };
@@ -577,16 +591,28 @@ class FurtifiedAudio {
       this.ctx?.state === 'running';
 
     if (shouldUseMp3 && this.ctx && this.musicGain && this.mobileBgmBuffer) {
+      // Stop procedural 28ms interval while mastered MP3 plays
+      if (this.bgmSchedulerId !== null) {
+        window.clearInterval(this.bgmSchedulerId);
+        this.bgmSchedulerId = null;
+      }
       if (!this.mobileBgmSource) {
         const src = this.ctx.createBufferSource();
         src.buffer = this.mobileBgmBuffer;
         src.loop = true;
         src.playbackRate.value = this.frenzyTempo ? 1.09 : 1.0;
         src.connect(this.musicGain);
-        src.start(0);
+        const dur = Math.max(0.1, this.mobileBgmBuffer.duration);
+        const offset = this.mobileBgmOffsetSec % dur;
+        this.mobileBgmStartCtxTime = this.ctx.currentTime - offset;
+        src.start(0, offset);
         this.mobileBgmSource = src;
       }
     } else if (this.mobileBgmSource) {
+      if (this.ctx && this.mobileBgmBuffer) {
+        const dur = Math.max(0.1, this.mobileBgmBuffer.duration);
+        this.mobileBgmOffsetSec = (this.ctx.currentTime - this.mobileBgmStartCtxTime) % dur;
+      }
       try {
         this.mobileBgmSource.stop();
         this.mobileBgmSource.disconnect();
@@ -594,6 +620,9 @@ class FurtifiedAudio {
         // ignore already stopped
       }
       this.mobileBgmSource = null;
+      if (this.effectiveMusicOn && this.bgmWanted && this.ctx?.state === 'running') {
+        this.startBgmLoop();
+      }
     }
   }
 
@@ -601,6 +630,7 @@ class FurtifiedAudio {
     if (!this.effectiveMusicOn || !this.ctx) return;
     this.ensureMobileBgmDecoded();
     this.syncMobileBgmPlayback();
+    if (this.mobileBgmSource && this.musicMode === 'battle') return;
     if (this.bgmSchedulerId !== null) return;
     this.nextNoteTime = this.ctx.currentTime + 0.06;
     this.bgmSchedulerId = window.setInterval(() => {
@@ -630,6 +660,10 @@ class FurtifiedAudio {
       this.bgmSchedulerId = null;
     }
     if (this.mobileBgmSource) {
+      if (this.ctx && this.mobileBgmBuffer) {
+        const dur = Math.max(0.1, this.mobileBgmBuffer.duration);
+        this.mobileBgmOffsetSec = (this.ctx.currentTime - this.mobileBgmStartCtxTime) % dur;
+      }
       try {
         this.mobileBgmSource.stop();
         this.mobileBgmSource.disconnect();
@@ -641,7 +675,7 @@ class FurtifiedAudio {
   }
 
   private duckMusicBriefly(dur = 0.45): void {
-    if (!this.ctx || !this.musicGain || !this.effectiveMusicOn) return;
+    if (!this.ctx || !this.musicGain || !this.effectiveMusicOn || this.effectiveMuted) return;
     const now = this.ctx.currentTime;
     this.musicGain.gain.cancelScheduledValues(now);
     this.musicGain.gain.setTargetAtTime(0.14, now, 0.02);

@@ -590,7 +590,7 @@ export class FurtifiedEngine {
     this.wave = 1;
     this.waveTimer = 0;
     this.waveDuration = WAVE_DURATION_BASE;
-    this.spawnTimer = 0.5;
+    this.spawnTimer = 0.15;
     this.bossSpawnedThisWave = false;
     this.bossBannerTimer = 0;
     this.fishBones = 0;
@@ -1114,7 +1114,7 @@ export class FurtifiedEngine {
   }
 
   public async tryReviveWithAd(): Promise<boolean> {
-    if (this.screen !== 'defeat' || !this.reviveAvailable) return false;
+    if (this.screen !== 'defeat' || !this.reviveAvailable || this.summary?.doubled) return false;
     const rewarded = await platformBridge.showRewarded('revive');
     if (!rewarded) return false;
 
@@ -1157,6 +1157,8 @@ export class FurtifiedEngine {
     if (!rewarded) return false;
 
     this.watchedRewardedThisRun = true;
+    // Prevent 3x currency dupe exploit: cashing out 2x run loot closes revive for this run
+    this.reviveAvailable = false;
     this.save.dogTags += this.summary.dogTagsEarned;
     this.save.tunaCans += this.summary.tunaCansEarned;
     this.summary = {
@@ -1738,17 +1740,28 @@ export class FurtifiedEngine {
       this.hudDirty = true;
     }
 
+    const bossAlive = isBossWave && this.dogs.some((d) => !d.dead && DOG_DEFS[d.kind].isBoss);
+    const MAX_ACTIVE_DOGS = 55;
     this.spawnTimer -= dt;
     const spawnInterval = Math.max(0.36, 1.48 * Math.pow(0.935, this.wave - 1));
     if (this.spawnTimer <= 0) {
       this.spawnTimer = spawnInterval;
-      const batch = this.wave >= 8 && Math.random() < 0.35 ? 2 : 1;
-      for (let i = 0; i < batch; i++) {
-        this.spawnDog(this.pickDogKindForWave(), this.wave);
+      if (this.dogs.length < MAX_ACTIVE_DOGS) {
+        const batch = this.wave >= 8 && Math.random() < 0.35 ? 2 : 1;
+        for (let i = 0; i < batch && this.dogs.length < MAX_ACTIVE_DOGS; i++) {
+          this.spawnDog(this.pickDogKindForWave(), this.wave);
+          // Pull opening Wave 1 vanguard closer so action starts within ~1s on narrow 390px phones
+          if (this.wave === 1 && this.waveTimer < 1.2 && this.dogs.length > 0) {
+            const opening = this.dogs[this.dogs.length - 1];
+            const d0 = Math.hypot(opening.x, opening.y) || 1;
+            const nearR = 188;
+            opening.x = (opening.x / d0) * nearR;
+            opening.y = (opening.y / d0) * nearR;
+          }
+        }
       }
     }
 
-    const bossAlive = isBossWave && this.dogs.some((d) => !d.dead && DOG_DEFS[d.kind].isBoss);
     if (this.waveTimer >= this.waveDuration && !bossAlive) {
       this.advanceWave();
     }
@@ -1979,7 +1992,10 @@ export class FurtifiedEngine {
 
     if (target) {
       const targetAngle = Math.atan2(target.y, target.x);
-      this.hero.aimAngle = targetAngle;
+      let diff = targetAngle - this.hero.aimAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.hero.aimAngle += diff * Math.min(1, dt * 16);
       if (this.heroAttackCd <= 0) {
         this.heroAttackCd = this.getHeroAttackDelay();
         this.hero.recoil = 1;
@@ -2455,7 +2471,14 @@ export class FurtifiedEngine {
         }
         if (distKeep < 68 || nearCat) {
           dog.armingSapper = true;
-          const dmg = Math.round(def.baseDamage * (1 + (dog.waveLevel - 1) * 0.12));
+          const tierDmg =
+            this.screen === 'playing'
+              ? this.activeDailyMutator
+                ? 1.1
+                : this.getTierDef().enemyDmgMult
+              : 1;
+          const mutDmg = this.activeDailyMutator?.id === 'glass_cannon' ? 2 : 1;
+          const dmg = Math.round(def.baseDamage * (1 + (dog.waveLevel - 1) * 0.12) * tierDmg * mutDmg);
           this.telegraphs.push({
             x: dog.x,
             y: dog.y,
@@ -2479,13 +2502,24 @@ export class FurtifiedEngine {
       }
 
       // Boss special abilities (telegraphed slam or Baron summons!)
+      const hasActiveSlam =
+        def.isBoss && this.telegraphs.some((tel) => !tel.isSapper && tel.sourceDogId === dog.id);
+      if (hasActiveSlam) {
+        // Boss plants feet during slam wind-up so the telegraph stays readable & dodgeable
+        continue;
+      }
+
       if (def.isBoss && dog.specialCooldown <= 0 && this.screen === 'playing') {
         dog.specialCooldown = dog.kind === 'boss_poodle' ? 6.5 : 5.5;
         if (dog.kind === 'boss_poodle') {
-          this.spawnDog('dasher', dog.waveLevel);
+          if (this.dogs.length < 55) {
+            this.spawnDog('dasher', dog.waveLevel);
+          }
           this.spawnFloatText(dog.x, dog.y - 36, 'SUMMON!', '#d58cff', 1.15);
         } else if (Math.hypot(dog.x, dog.y) < 120) {
-          const dmg = Math.round(def.baseDamage * 1.45 * (1 + (dog.waveLevel - 1) * 0.1));
+          const tierDmg = this.activeDailyMutator ? 1.1 : this.getTierDef().enemyDmgMult;
+          const mutDmg = this.activeDailyMutator?.id === 'glass_cannon' ? 2 : 1;
+          const dmg = Math.round(def.baseDamage * 1.45 * (1 + (dog.waveLevel - 1) * 0.1) * tierDmg * mutDmg);
           this.telegraphs.push({
             x: dog.x,
             y: dog.y,
@@ -3014,9 +3048,11 @@ export class FurtifiedEngine {
     const fishMult =
       (1 + fishbowlStacks * 0.35 + luckyStacks * 0.4) * (this.frenzyBoostTimer > 0 ? 2 : 1);
     const bones = Math.max(1, Math.round((def.fishBones + this.save.permUpgrades.bonusFish) * fishMult));
+    const { scale: lootScale, cy: lootCy } = this.renderer.getWorldScale(this.width, this.height);
+    const bannerTargetY = Math.min(-215, -(lootCy - 44) / Math.max(0.55, lootScale));
     this.fishBones += bones;
     this.runFishEarned += bones;
-    this.spawnMagneticLoot(dog.x, dog.y, 'fish', -65, -245);
+    this.spawnMagneticLoot(dog.x, dog.y, 'fish', -65, bannerTargetY);
 
     const tierReward = this.activeDailyMutator
       ? this.activeDailyMutator.rewardMult
@@ -3043,7 +3079,7 @@ export class FurtifiedEngine {
       }
       this.runDogTags += tags;
       this.save.dogTags += tags;
-      this.spawnMagneticLoot(dog.x + 8, dog.y - 4, 'tag', -10, -245);
+      this.spawnMagneticLoot(dog.x + 8, dog.y - 4, 'tag', -10, bannerTargetY);
     }
 
     const tunaChance = Math.min(1, def.tunaChance * (1 + this.save.permUpgrades.bonusTuna * 0.12));
@@ -3062,7 +3098,7 @@ export class FurtifiedEngine {
       earnedTuna = tuna;
       this.runTunaCans += tuna;
       this.save.tunaCans += tuna;
-      this.spawnMagneticLoot(dog.x - 8, dog.y - 6, 'tuna', 45, -245);
+      this.spawnMagneticLoot(dog.x - 8, dog.y - 6, 'tuna', 45, bannerTargetY);
       soundEngine.play('loot');
     }
 
